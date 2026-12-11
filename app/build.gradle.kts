@@ -302,7 +302,7 @@ dependencies {
     implementation(libs.indicator.fast.scroll)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.eventbus)
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.5.4")
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
