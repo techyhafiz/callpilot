@@ -151,3 +151,9 @@ fun PilotSheet(title: String, close: () -> Unit, content: @Composable ColumnScop
         }
     }
 }
+
+internal fun groupedRowShape(first: Boolean, last: Boolean): RoundedCornerShape {
+    val top = if (first) 21.dp else 0.dp
+    val bottom = if (last) 21.dp else 0.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}

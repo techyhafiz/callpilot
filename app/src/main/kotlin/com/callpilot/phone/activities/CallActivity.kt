@@ -183,6 +183,7 @@ class CallActivity : SimpleActivity() {
 
                 RelayCallRootScreen(
                     model = model,
+                    onMinimize = { moveTaskToBack(true) },
                     onAcceptCall = {
                         AiCallSessionManager.cancelAutoAnswer()
                         CallManager.accept()
@@ -469,6 +470,7 @@ class CallActivity : SimpleActivity() {
 
         return RelayCallUiModel(
             isIncoming = isIncomingOnly,
+            connected = displayState == Call.STATE_ACTIVE,
             isEnded = isEnded,
             statusText = statusText,
             durationText = durationSeconds.getFormattedDuration(),

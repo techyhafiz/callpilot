@@ -263,7 +263,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("javax.net.ssl.trustStoreType", "Windows-ROOT")
+            if (System.getProperty("os.name").startsWith("Windows")) {
+                it.systemProperty("javax.net.ssl.trustStoreType", "Windows-ROOT")
+            }
+            providers.gradleProperty("robolectricRepository").orNull?.let { repository ->
+                it.systemProperty("robolectric.dependency.repo.url", repository)
+            }
             it.extensions.configure(JacocoTaskExtension::class.java) {
                 isIncludeNoLocationClasses = true
                 excludes = listOf("jdk.internal.*")

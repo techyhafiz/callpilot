@@ -7,6 +7,7 @@ on:
       - 'app/**'
       - 'gradle/**'
       - '*.gradle.kts'
+      - 'gradle.properties'
       - '.github/workflows/future-android.yml'
 
 permissions:
@@ -40,6 +41,6 @@ jobs:
           }
           GRADLE
       - name: Build Core debug APK
-        run: bash gradlew -Dorg.gradle.jvmargs=-Xmx4g :app:assembleCoreDebug --console=plain
+        run: bash gradlew :app:assembleCoreDebug --console=plain
       - name: Run Core tests
-        run: bash gradlew -Dorg.gradle.jvmargs=-Xmx4g :app:testCoreDebugUnitTest --console=plain
+        run: bash gradlew -ProbolectricRepository=https://maven-central.storage-download.googleapis.com/maven2 :app:testCoreDebugUnitTest --console=plain

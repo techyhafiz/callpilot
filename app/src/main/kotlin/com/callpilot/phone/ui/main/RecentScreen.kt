@@ -1,5 +1,11 @@
 package com.callpilot.phone.ui.main
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import com.callpilot.phone.ui.components.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.provider.CallLog.Calls
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -172,70 +178,44 @@ fun RecentScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        // Sticky Header (1-to-1 with recent/code.html: pt-4 pb-3 px-page-margin gap-3)
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .relayTopBarInsets()
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(top = 14.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RelaySearchBar(
-                        query = uiState.searchQuery,
-                        onQueryChange = onSearchQueryChange,
-                        modifier = Modifier.weight(1f),
-                    )
-                    RelaySettingsIconButton(onClick = onOpenSettings)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RecentFilter.entries
-                        .filter { it != RecentFilter.CONTACTS }
-                        .forEach { filter ->
-                            RelayFilterChip(
-                                label = filter.label,
-                                badge = filter.badge,
-                                selected = uiState.activeFilter == filter,
-                                onClick = { onSelectFilter(filter) },
-                            )
-                        }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    if (filtersOpen) PilotSheet("Show calls", { filtersOpen = false }) {
+        PilotGroup {
+            RecentFilter.entries.filter { it != RecentFilter.CONTACTS }.forEach { filter ->
+                PilotRow(filter.label, if (filter == RecentFilter.AI_HANDLED) Icons.Outlined.AutoAwesome else Icons.Outlined.Call,
+                    selected = uiState.activeFilter == filter, divider = filter != RecentFilter.INCOMING) {
+                    onSelectFilter(filter)
+                    filtersOpen = false
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
+    }
+    Column(modifier.fillMaxSize().callPilotBackground()) {
+        Column(Modifier.fillMaxWidth().relayTopBarInsets().padding(horizontal = RelayDimens.pageMargin, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Calls", Modifier.weight(1f), style = RelayTextTokens.displayLgMobile)
+                TextButton(onClick = { filtersOpen = true }) {
+                    Icon(Icons.Outlined.FilterList, null, Modifier.size(19.dp))
+                    Text(uiState.activeFilter.label, Modifier.padding(start = 4.dp))
+                }
+                IconButton(onClick = {
+                    if (searchOpen || uiState.searchQuery.isNotBlank()) {
+                        searchOpen = false
+                        onSearchQueryChange("")
+                    } else searchOpen = true
+                }) {
+                    if (searchOpen || uiState.searchQuery.isNotBlank()) Icon(Icons.Outlined.Close, "Close search")
+                    else Icon(Icons.Outlined.Search, "Search calls")
+                }
+                RelaySettingsIconButton(onClick = onOpenSettings)
+            }
+            if (searchOpen || uiState.searchQuery.isNotBlank()) RelaySearchBar(uiState.searchQuery, onSearchQueryChange)
+        }
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
-            contentPadding = PaddingValues(
-                start = RelayDimens.pageMargin,
-                end = RelayDimens.pageMargin,
-                top = 16.dp,
-                bottom = 88.dp,
-            ),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
         ) {
             if (uiState.ongoingCallSummary != null) {
                 item(key = "ongoing_banner") {
@@ -407,22 +387,6 @@ fun RecentScreen(
                 }
 
                 else -> {
-                    // Favorites 4-column Grid (gap-6 below section, gap-3 inside section)
-                    if (uiState.showHomeFavorites &&
-                        uiState.favorites.isNotEmpty() &&
-                        uiState.searchQuery.isBlank() &&
-                        uiState.activeFilter == RecentFilter.ALL
-                    ) {
-                        item(key = "favorites_section") {
-                            FavoritesGridSection(
-                                favorites = uiState.favorites,
-                                onManageClick = onOpenContactsTab,
-                                onFavoriteClick = onCallContact,
-                            )
-                            Spacer(Modifier.height(20.dp))
-                        }
-                    }
-
                     // Stacked individual light-theme capsules above Call history:
                     // Scheduled AI calls, Callback requested, and Attention / urgent notes
                     if (uiState.showHomeActionInbox &&
@@ -553,6 +517,21 @@ fun RecentScreen(
                         }
                     }
 
+                    if (uiState.showHomeFavorites &&
+                        uiState.favorites.isNotEmpty() &&
+                        uiState.searchQuery.isBlank() &&
+                        uiState.activeFilter == RecentFilter.ALL
+                    ) {
+                        item(key = "favorites_section") {
+                            FavoritesGridSection(
+                                favorites = uiState.favorites,
+                                onManageClick = onOpenContactsTab,
+                                onFavoriteClick = onCallContact,
+                            )
+                            Spacer(Modifier.height(20.dp))
+                        }
+                    }
+
                     if (uiState.searchQuery.isNotBlank() &&
                         uiState.activeFilter == RecentFilter.ALL &&
                         uiState.filteredContacts.isNotEmpty()
@@ -602,7 +581,7 @@ fun RecentScreen(
 
                     item(key = "history_heading") {
                         Text(
-                            text = "Call history",
+                            text = "Recent calls",
                             style = RelayTextTokens.titleMd,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.semantics { heading() },
@@ -662,7 +641,6 @@ fun RecentScreen(
                             items = uiState.filteredRecents,
                             key = { _, it -> "rc_${it.recentCall.id}_${it.recentCall.startTS}" },
                         ) { index, item ->
-                            if (index > 0) Spacer(Modifier.height(10.dp))
                             val matchedAiRecord = remember(callRecords, item.recentCall.phoneNumber, item.recentCall.name, item.recentCall.startTS) {
                                 AiVaultStore.findMatchingCallRecord(
                                     records = callRecords,
@@ -672,6 +650,8 @@ fun RecentScreen(
                                 )
                             }
                             RecentCallCard(
+                                first = index == 0,
+                                last = index == uiState.filteredRecents.lastIndex,
                                 item = item,
                                 matchedAiRecord = matchedAiRecord,
                                 onCardClick = { selectedCallForSheet = item },
@@ -921,7 +901,7 @@ private fun FavoritesGridSection(
         ) {
             val hasStarred = favorites.any { it.contact.starred == 1 }
             Text(
-                text = if (hasStarred) "Favorites" else "Frequent contacts",
+                text = if (hasStarred) "Favourites" else "Frequent contacts",
                 style = RelayTextTokens.titleMd,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -936,43 +916,17 @@ private fun FavoritesGridSection(
             )
         }
 
-        favorites.chunked(4).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                for (i in 0 until 4) {
-                    val item = rowItems.getOrNull(i)
-                    if (item != null) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onFavoriteClick(item.contact) }
-                                .padding(vertical = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            RelayAvatar(
-                                photoUri = item.contact.photoUri,
-                                name = item.displayName,
-                                size = 56.dp,
-                                borderColor = RelayTheme.colors.surfaceContainerLowest,
-                                borderWidth = 2.dp,
-                            )
-                            Text(
-                                text = item.shortName,
-                                style = RelayTextTokens.bodySm.copy(lineHeight = 15.sp),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            favorites.forEach { item ->
+                Column(Modifier.width(66.dp).clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button) { onFavoriteClick(item.contact) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RelayAvatar(item.contact.photoUri, item.displayName, size = 52.dp)
+                    Text(item.shortName, style = RelayTextTokens.labelMd, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            IconButton(onClick = onManageClick, modifier = Modifier.size(52.dp).background(Color.White, CircleShape)) {
+                Icon(Icons.Outlined.Add, "Manage favourites")
             }
         }
     }
@@ -1073,119 +1027,28 @@ private fun AttentionOrCallbackCapsule(
     onCallBack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val containerColor = when {
-        isCallback -> MaterialTheme.colorScheme.secondaryContainer
-        isUrgent -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.tertiaryContainer
-    }
-    val contentColor = when {
-        isCallback -> MaterialTheme.colorScheme.onSecondaryContainer
-        isUrgent -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onTertiaryContainer
-    }
-    val badgeLabel = when {
-        isCallback -> "Callback requested"
-        isUrgent -> "Urgent • Needs attention"
-        else -> "Needs your attention"
-    }
-    val badgeIcon = if (isCallback) Icons.Outlined.PhoneCallback else Icons.Outlined.NotificationsActive
-
-    Surface(
-        onClick = if (showViewCall) onViewCall else onCallBack,
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = badgeIcon,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = badgeLabel,
-                        style = RelayTextTokens.labelMd,
-                        color = contentColor,
-                    )
-                }
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest.copy(alpha = 0.7f),
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Mark done",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+    Column(Modifier.fillMaxWidth().background(
+        Brush.linearGradient(listOf(Color(0xFFC9F1EC), Color(0xFFE4F7F1))), RoundedCornerShape(22.dp)
+    ).padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().then(if (showViewCall) Modifier.clickable(onClick = onViewCall) else Modifier),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            JarvisOrb(38.dp)
+            Column(Modifier.weight(1f)) {
+                Text(when { isUrgent -> "Urgent message"; isCallback -> "Callback requested"; else -> "Needs attention" },
+                    style = RelayTextTokens.labelMd, color = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Text(title, style = RelayTextTokens.headlineMd)
+                if (detail.isNotBlank()) Text(detail, style = RelayTextTokens.bodyMd)
             }
-            Text(
-                text = title,
-                style = RelayTextTokens.titleMd,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (detail.isNotBlank()) {
-                Text(
-                    text = detail,
-                    style = RelayTextTokens.bodySm,
-                    color = contentColor.copy(alpha = 0.9f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (showViewCall) Icon(Icons.Outlined.ChevronRight, "View call")
+        }
+        RelayFlowRow(modifier = Modifier.fillMaxWidth(), horizontalSpacing = 8.dp, verticalSpacing = 4.dp) {
+            if (phoneNumber.isNotBlank()) Button(onClick = onCallBack) {
+                Icon(Icons.Outlined.Call, null, Modifier.size(17.dp))
+                Text("Call back", Modifier.padding(start = 6.dp))
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showViewCall) {
-                    Surface(
-                        onClick = onViewCall,
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLowest,
-                    ) {
-                        Text(
-                            text = "View call",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                if (phoneNumber.isNotBlank()) {
-                    Surface(
-                        onClick = onCallBack,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = if (isCallback) "Call back" else "Call",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
+            TextButton(onClick = onDismiss) {
+                Icon(Icons.Outlined.Check, null, Modifier.size(17.dp))
+                Text("Mark done", Modifier.padding(start = 4.dp))
             }
         }
     }
@@ -1311,6 +1174,8 @@ private fun AiCallRecordCard(
 
 @Composable
 private fun RecentCallCard(
+    first: Boolean,
+    last: Boolean,
     item: RecentCallUiItem,
     matchedAiRecord: AiCallRecord? = null,
     onCardClick: () -> Unit,
@@ -1326,139 +1191,43 @@ private fun RecentCallCard(
         else -> Icons.AutoMirrored.Outlined.CallReceived
     }
 
-    val monoStyle = RelayTextTokens.monoSm.toSpanStyle()
-    val subtitle = remember(item.typeLabel, item.formattedTime, item.durationSuffix, monoStyle) {
-        buildAnnotatedString {
-            append("${item.typeLabel} • ")
-            if (item.formattedTime.contains(':')) {
-                withStyle(monoStyle) {
-                    append(item.formattedTime)
+    val ink = if (item.isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Surface(onClick = onCardClick, color = Color.White, shape = groupedRowShape(first, last),
+        modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RelayAvatar(recent.photoUri, item.displayTitle, size = 40.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("${item.displayTitle}${item.countSuffix}", style = RelayTextTokens.titleMd,
+                        color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(if (matchedAiRecord != null) Icons.Outlined.AutoAwesome else directionIcon, null,
+                            Modifier.size(14.dp), tint = if (item.isMissed) ink else MaterialTheme.colorScheme.primary)
+                        Text(if (matchedAiRecord != null) "Jarvis · ${item.typeLabel}" else item.typeLabel + item.durationSuffix,
+                            style = RelayTextTokens.bodySm, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-            } else {
-                append(item.formattedTime)
-            }
-            append(item.durationSuffix)
-        }
-    }
-
-    Surface(
-        onClick = onCardClick,
-        shape = RoundedCornerShape(16.dp),
-        color = RelayTheme.colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RelayAvatar(
-                    photoUri = recent.photoUri,
-                    name = item.displayTitle,
-                    size = 40.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${item.displayTitle}${item.countSuffix}",
-                        style = RelayTextTokens.titleMd,
-                        color = if (item.isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = directionIcon,
-                            contentDescription = null,
-                            tint = if (item.isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = subtitle,
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (item.simBadgeLabel != null) {
-                        Text(
-                            text = item.simBadgeLabel,
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(item.formattedTime, style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    item.simBadgeLabel?.let { Text(it, style = RelayTextTokens.labelSm, color = MaterialTheme.colorScheme.primary) }
                 }
                 if (!recent.isUnknownNumber && recent.phoneNumber.isNotBlank()) {
-                    Surface(
-                        onClick = onCallBackClick,
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Call,
-                                contentDescription = "Call back ${item.displayTitle}",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    IconButton(onClick = onCallBackClick) {
+                        Icon(Icons.Outlined.Call, "Call back ${item.displayTitle}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
                 }
             }
-
             if (matchedAiRecord != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = RelayTheme.colors.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = matchedAiRecord.shortSummary.ifBlank { "Tap to inspect transcript" },
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            onClick = onViewAiCallClick,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = "View call",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
+                Row(Modifier.fillMaxWidth().clickable(onClick = onViewAiCallClick)
+                    .padding(start = 62.dp, end = 14.dp, bottom = 10.dp).heightIn(min = 40.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(matchedAiRecord.shortSummary.ifBlank { "View call" }, Modifier.weight(1f),
+                        style = RelayTextTokens.bodyMd, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.ChevronRight, "Open summary", tint = MaterialTheme.colorScheme.primary)
                 }
             }
+            if (!last) HorizontalDivider(Modifier.padding(start = 62.dp))
         }
     }
 }
