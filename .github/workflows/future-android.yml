@@ -30,6 +30,6 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - name: Build Core debug APK
-        run: bash gradlew :app:assembleCoreDebug --console=plain
+        run: bash gradlew -Dorg.gradle.jvmargs=-Xmx4g :app:assembleCoreDebug --console=plain
       - name: Run Core tests
-        run: bash gradlew :app:testCoreDebugUnitTest --console=plain
+        run: bash gradlew -Dorg.gradle.jvmargs=-Xmx4g :app:testCoreDebugUnitTest --console=plain
