@@ -31,13 +31,17 @@ def press(node):
     time.sleep(0.8)
 
 
-def expect(label, tap=False, last=False):
+def expect(label, tap=False, last=False, scroll=None):
     for _ in range(5):
         nodes = screen()
         matches = []
         for node in nodes:
             labels = [node.get("text", ""), node.get("content-desc", "")]
-            if label in labels and node.get("package") == PACKAGE:
+            if node.get("package") != PACKAGE:
+                continue
+            if label == "Search contacts" and node.get("class") == "android.widget.EditText":
+                matches.append(node)
+            elif label in labels:
                 matches.append(node)
         if matches:
             if tap:
@@ -49,6 +53,10 @@ def expect(label, tap=False, last=False):
                         and node.get("package") != PACKAGE), None)
         if dismiss is not None:
             press(dismiss)
+        elif scroll:
+            y1, y2 = (1530, 880) if scroll == "down" else (700, 1570)
+            shell("input", "swipe", 520, y1, 520, y2, 350)
+            time.sleep(0.7)
         else:
             time.sleep(1)
     visible = [e.get("text") or e.get("content-desc") for e in nodes]
@@ -60,21 +68,26 @@ expect("Welcome to CallPilot")
 expect("Skip setup", tap=True)
 expect("Home")
 expect("Contacts", tap=True, last=True)
-expect("Search contacts")
+expect("Contacts permission needed")
+expect("Search contacts", tap=True)
+shell("input", "text", "PilotTest")
+expect("PilotTest")
+shell("input", "keyevent", "BACK")
+time.sleep(0.6)
 expect("Keypad", tap=True, last=True)
 expect("Speed dial")
 expect("Jarvis", tap=True, last=True)
 expect("Talk to Jarvis")
-expect("Voice", tap=True)
+expect("Voice", tap=True, scroll="down")
 expect("Calm")
 expect("Friendly", tap=True)
-expect("Friendly")
-expect("Open dialer settings", tap=True)
+expect("Friendly", scroll="down")
+expect("Open dialer settings", tap=True, scroll="up")
 expect("Privacy & blocking")
 expect("Appearance")
-expect("Advanced")
+expect("Advanced", scroll="down")
 shell("am", "force-stop", PACKAGE)
 start()
 expect("Jarvis", tap=True, last=True)
-expect("Friendly")
+expect("Friendly", scroll="down")
 print("PASS saved voice survived restart")
