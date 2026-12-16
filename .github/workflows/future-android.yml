@@ -29,6 +29,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Add a Maven Central fallback for the runner
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central.gradle" <<'GRADLE'
+          settingsEvaluated { settings ->
+              def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = uri(central) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(central) }
+          }
+          GRADLE
       - name: Build Core debug APK
         run: bash gradlew -Dorg.gradle.jvmargs=-Xmx4g :app:assembleCoreDebug --console=plain
       - name: Run Core tests
