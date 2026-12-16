@@ -143,13 +143,17 @@ object AiSettingsStore {
             ?: VOICE_CATALOG.first()
     }
 
-    fun voiceDisplayLabel(voice: String): String {
-        val clean = voice.trim().ifEmpty { IN_CALL_DEFAULT_VOICE }
-        return if (clean.equals(IN_CALL_DEFAULT_VOICE, ignoreCase = true)) {
-            "$IN_CALL_DEFAULT_VOICE (In-Call Default)"
-        } else {
-            clean
-        }
+    // The API identifiers stay stable for stored profiles and live calls.
+    fun voiceDisplayLabel(voice: String): String = when (voiceOptionFor(voice).id) {
+        "Charon" -> "Calm"
+        "Puck" -> "Friendly"
+        "Aoede" -> "Gentle"
+        "Kore" -> "Bright"
+        "Fenrir" -> "Deep"
+        "Leda" -> "Expressive"
+        "Orus" -> "Direct"
+        "Zephyr" -> "Smooth"
+        else -> voiceOptionFor(voice).tagline
     }
 
     private val _settings = MutableStateFlow(AiSettingsSnapshot())

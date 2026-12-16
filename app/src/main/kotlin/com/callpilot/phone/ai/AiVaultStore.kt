@@ -482,6 +482,7 @@ object AiVaultStore {
     private const val KEY_CHAT_MESSAGES = "vault_jarvis_chat_v1"
     private const val KEY_PERSONAS = "vault_personas_v1"
     private const val KEY_ACTIVE_PERSONA_ID = "vault_active_persona_id_v1"
+    private const val KEY_DEFAULT_LANGUAGE = "vault_default_language_v1"
     private const val KEY_DEFAULT_JARVIS_VOICE = "vault_default_jarvis_voice_v1"
     private const val KEY_CALLER_GROUPS = "vault_caller_groups_v1"
     private const val KEY_CONTACT_OVERRIDES = "vault_contact_overrides_v1"
@@ -559,7 +560,9 @@ object AiVaultStore {
             _callRecords.value = loadCallRecordsInternal(p)
             _chatMessages.value = loadChatMessagesInternal(p)
             val loadedPersonas = loadPersonasInternal(p)
-            _personas.value = ensureDefaultPersonaPresent(loadedPersonas)
+            val language = GroupLanguage.entries.firstOrNull { it.name == p.getString(KEY_DEFAULT_LANGUAGE, null) }
+                ?: DEFAULT_JARVIS_PERSONA.defaultLanguage
+            _personas.value = ensureDefaultPersonaPresent(loadedPersonas, language)
             val storedActive = p.getString(KEY_ACTIVE_PERSONA_ID, DEFAULT_JARVIS_PERSONA_ID).orEmpty()
             _activePersonaId.value = _personas.value.firstOrNull { it.id == storedActive }?.id ?: DEFAULT_JARVIS_PERSONA_ID
             _callerGroups.value = ensureBuiltInUnknownGroup(loadCallerGroupsInternal(p))
@@ -617,9 +620,13 @@ object AiVaultStore {
     // Persona Library (Default Jarvis Locked + Custom Multi-Persona Support)
     // -------------------------------------------------------------------------
 
-    private fun ensureDefaultPersonaPresent(list: List<AiPersonaProfile>): List<AiPersonaProfile> {
+    private fun ensureDefaultPersonaPresent(
+        list: List<AiPersonaProfile>,
+        language: GroupLanguage = _personas.value.firstOrNull { it.id == DEFAULT_JARVIS_PERSONA_ID }?.defaultLanguage
+            ?: DEFAULT_JARVIS_PERSONA.defaultLanguage,
+    ): List<AiPersonaProfile> {
         val others = list.filterNot { it.id == DEFAULT_JARVIS_PERSONA_ID }
-        return listOf(DEFAULT_JARVIS_PERSONA) + others
+        return listOf(DEFAULT_JARVIS_PERSONA.copy(defaultLanguage = language)) + others
     }
 
     fun getActivePersona(context: Context): AiPersonaProfile {
@@ -772,7 +779,11 @@ object AiVaultStore {
     }
 
     fun resetToDefaultPersona(context: Context): AiPersonaProfile {
-        prefs(context).edit().remove(KEY_DEFAULT_JARVIS_VOICE).apply()
+        ensureLoaded(context)
+        synchronized(lock) {
+            prefs(context).edit().remove(KEY_DEFAULT_JARVIS_VOICE).remove(KEY_DEFAULT_LANGUAGE).apply()
+            _personas.value = ensureDefaultPersonaPresent(_personas.value, DEFAULT_JARVIS_PERSONA.defaultLanguage)
+        }
         return switchActivePersona(context, DEFAULT_JARVIS_PERSONA_ID) ?: DEFAULT_JARVIS_PERSONA
     }
 
@@ -800,6 +811,23 @@ object AiVaultStore {
         }
         AiSettingsStore.updateVoice(context, clean)
         return clean
+    }
+
+    /** The locked profile keeps its built-in instructions. Only its language preference is editable. */
+    fun updateActivePersonaLanguage(context: Context, language: GroupLanguage) {
+        ensureLoaded(context)
+        synchronized(lock) {
+            val active = getActivePersona(context)
+            val next = _personas.value.map {
+                if (it.id == active.id) it.copy(defaultLanguage = language) else it
+            }
+            if (active.isLockedDefault) {
+                prefs(context).edit().putString(KEY_DEFAULT_LANGUAGE, language.name).apply()
+            } else {
+                persistPersonas(prefs(context), next)
+            }
+            _personas.value = next
+        }
     }
 
     fun deletePersona(context: Context, idOrName: String): Boolean {

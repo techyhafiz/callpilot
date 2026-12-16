@@ -299,20 +299,6 @@ class MainActivity : SimpleActivity() {
                                 onTabSelected = { tab -> viewModel.selectTab(tab) },
                             )
                         },
-                        floatingActionButton = {
-                            if (uiState.selectedTab == RelayTab.RECENT || uiState.selectedTab == RelayTab.CONTACTS) {
-                                FloatingActionButton(
-                                    onClick = { viewModel.openKeypadSheet() },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Dialpad,
-                                        contentDescription = "Open keypad",
-                                    )
-                                }
-                            }
-                        },
                     ) { innerPadding ->
                         Column(
                             modifier = Modifier
@@ -453,7 +439,7 @@ class MainActivity : SimpleActivity() {
                                         listState = assistantListState,
                                         showBottomHeroDock = false,
                                         onOpenSettings = ::openSettingsScreen,
-                                        onOpenKeypad = { viewModel.openKeypadSheet() },
+                                        onOpenKeypad = { viewModel.selectTab(RelayTab.KEYPAD) },
                                         onSelectMode = { mode ->
                                             viewModel.setAssistantMode(mode)
                                         },
@@ -576,7 +562,7 @@ class MainActivity : SimpleActivity() {
                                     pendingSchedulesCount = pendingSchedulesCount,
                                     isCallActive = aiSessionState.isSelfCall,
                                     activeExpiresAtMs = uiState.activeModeExpiresAtMs,
-                                    visible = !uiState.isKeypadSheetOpen && uiState.selectedTab != RelayTab.KEYPAD,
+                                    visible = aiSessionState.isSelfCall && !uiState.isKeypadSheetOpen && uiState.selectedTab != RelayTab.KEYPAD,
                                     onSelfCallClick = { launchSelfCallFlow(uiState.assistantMode) },
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )

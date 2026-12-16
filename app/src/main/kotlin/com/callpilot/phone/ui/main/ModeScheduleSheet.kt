@@ -64,6 +64,7 @@ fun ModeScheduleSheetContent(
     onScheduleLater: (mode: AssistantMode, startsAtMs: Long, durationMinutes: Int?, revertTo: AssistantMode) -> Unit,
     onCancelScheduled: (Long) -> Unit,
     onDismiss: () -> Unit,
+    startWithSchedule: Boolean = false,
 ) {
     val activeCandidateModes = remember {
         AssistantMode.entries.filter { it != AssistantMode.OFF }
@@ -71,7 +72,7 @@ fun ModeScheduleSheetContent(
     var selectedMode by remember(initialMode) {
         mutableStateOf(if (initialMode == AssistantMode.OFF) AssistantMode.BUSY else initialMode)
     }
-    var scheduleForLater by remember { mutableStateOf(false) }
+    var scheduleForLater by remember(startWithSchedule) { mutableStateOf(startWithSchedule) }
     var durationMinutes by remember { mutableIntStateOf(120) } // friendly default 2h in customizer
     var isUntilTurnedOff by remember { mutableStateOf(false) }
     var revertToMode by remember(activeRevertTo) {
@@ -153,12 +154,12 @@ fun ModeScheduleSheetContent(
                 }
                 Column {
                     Text(
-                        text = "Mode Timer & Schedule",
+                        text = if (scheduleForLater) "Schedule a mode" else "Mode duration",
                         style = RelayTextTokens.titleLg,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Set how long a mode stays on or schedule it for later",
+                        text = "Choose when Jarvis answers for you.",
                         style = RelayTextTokens.bodySm,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
