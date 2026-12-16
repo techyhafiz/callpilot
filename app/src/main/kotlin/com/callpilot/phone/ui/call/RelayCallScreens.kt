@@ -816,7 +816,7 @@ private fun CallIdentity(
 ) {
     val accent = if (waiting) Color(0xFF4165A8) else Color(0xFF006867)
     val response by animateFloatAsState(level.coerceIn(0f, 1f), label = "Voice level")
-    Box(Modifier.size(diameter + 44.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(diameter + 44.dp).semantics { contentDescription = "Caller avatar" }, contentAlignment = Alignment.Center) {
         repeat(3) { ring ->
             Box(Modifier.size(diameter + (10 + ring * 13 + response * 7).dp)
                 .border(1.dp, accent.copy(alpha = .15f - ring * .032f), CircleShape))
@@ -854,10 +854,10 @@ private fun JarvisCallButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun CallAction(label: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilledIconButton(onClick = onClick, modifier = Modifier.size(68.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = Color.White)) {
-            Icon(icon, label, Modifier.size(28.dp))
+    Column(Modifier.clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(68.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(28.dp), tint = Color.White)
         }
         Text(label, style = RelayTextTokens.labelLg)
     }

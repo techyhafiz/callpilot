@@ -137,7 +137,10 @@ class ContactFullHistoryActivity : SimpleActivity() {
                 runOnUiThread {
                     if (isDestroyed || isFinishing) return@runOnUiThread
                     binding.progressIndicator.hide()
-                    allCalls = calls.ifEmpty { listOf(seedCall) }
+                    allCalls = calls.ifEmpty {
+                        if (intent.hasExtra(ContactCallHistoryActivity.EXTRA_CALL_ID)) listOf(seedCall) else emptyList()
+                    }
+                    if (allCalls.isEmpty()) binding.contactFullHistoryToolbar.subtitle = "No calls yet"
                     applyFilter()
                 }
             }
@@ -159,7 +162,9 @@ class ContactFullHistoryActivity : SimpleActivity() {
     }
 
     private fun getSeedCall(): RecentCall? {
-        if (!intent.hasExtra(ContactCallHistoryActivity.EXTRA_CALL_ID)) {
+        if (!intent.hasExtra(ContactCallHistoryActivity.EXTRA_CALL_ID) &&
+            intent.getStringExtra(ContactCallHistoryActivity.EXTRA_PHONE_NUMBER).isNullOrBlank()
+        ) {
             return null
         }
 

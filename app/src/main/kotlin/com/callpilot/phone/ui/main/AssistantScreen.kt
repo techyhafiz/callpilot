@@ -505,7 +505,7 @@ fun AssistantScreen(
         showModeScheduleSheet = true
     }
     LazyColumn(
-        modifier = modifier.fillMaxSize().callPilotBackground().relayTopBarInsets(),
+        modifier = modifier.fillMaxSize().callPilotBackground().relayTopBarInsets().testTag("jarvis_list"),
         state = listState,
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -635,6 +635,12 @@ fun AssistantScreen(
                 }
             }
             Text("In an active mode, Jarvis answers after 3 seconds. Caller rules still apply.", style = RelayTextTokens.bodyMd)
+            if (expiresAt > System.currentTimeMillis() && mode != AssistantMode.OFF) {
+                TextButton(onClick = {
+                    onClearModeTimer?.invoke() ?: onSelectMode(mode)
+                    showModes = false
+                }) { Text("Clear timer") }
+            }
             TextButton(onClick = { openSchedule(true) }) { Text("Schedule a mode") }
         }
     }
@@ -1251,6 +1257,7 @@ fun AssistantScreen(
                     showSetupWizardSheet = false
                     showAiSetupSheet = true
                 },
+                onFinish = { showSetupWizardSheet = false },
                 onFinishAndOpenChat = {
                     showSetupWizardSheet = false
                     showFullJarvisChat = true

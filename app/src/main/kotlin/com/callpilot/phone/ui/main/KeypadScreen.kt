@@ -208,6 +208,7 @@ fun KeypadScreen(
                 .fillMaxWidth(),
         ) {
             val isCompactHeight = maxHeight < 520.dp
+            val keyHeight = if (maxHeight >= 640.dp) 67.dp else 60.dp
             val containerModifier = if (isCompactHeight) {
                 Modifier
                     .fillMaxWidth()
@@ -429,7 +430,6 @@ fun KeypadScreen(
             }
 
             // 3x4 Numeric Keypad with constant keyHeight and keyGap so keys never move
-            val keyHeight = if (maxHeight >= 640.dp) 67.dp else 60.dp
             val keyGap = 10.dp
 
             Column(

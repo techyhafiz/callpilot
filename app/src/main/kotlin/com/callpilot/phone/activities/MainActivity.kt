@@ -270,6 +270,10 @@ class MainActivity : SimpleActivity() {
                                 viewModel.selectTab(RelayTab.ASSISTANT)
                                 openAiBridgeSetupTrigger.value = System.currentTimeMillis()
                             },
+                            onFinish = {
+                                showFullScreenOnboardingState.value = false
+                                viewModel.selectTab(RelayTab.ASSISTANT)
+                            },
                             onFinishAndOpenChat = {
                                 showFullScreenOnboardingState.value = false
                                 viewModel.selectTab(RelayTab.ASSISTANT)
@@ -775,7 +779,7 @@ class MainActivity : SimpleActivity() {
             preset = viewModel.uiState.value.assistantMode,
         )
         if (!armed) {
-            toast("Add Gemini API key in Settings → AI Engines first", Toast.LENGTH_LONG)
+            toast("Connect Jarvis in Settings → Advanced first", Toast.LENGTH_LONG)
         } else {
             lastCallTapElapsedMs = SystemClock.elapsedRealtime()
             startCallIntent(cleanNum, forceSimSelector = false)
