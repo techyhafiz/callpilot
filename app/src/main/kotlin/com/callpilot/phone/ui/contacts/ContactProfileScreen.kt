@@ -37,7 +37,7 @@ internal data class ContactProfile(
 )
 
 internal enum class ProfileAction {
-    BACK, FAVOURITE, EDIT, CALL, MESSAGE, HISTORY, RULES, WALLPAPER, RINGTONE,
+    BACK, FAVOURITE, EDIT, GROUPS, CALL, MESSAGE, HISTORY, RULES, WALLPAPER, RINGTONE,
     VIDEO, WHATSAPP, TELEGRAM, SHARE, QR, DELETE,
 }
 
@@ -104,7 +104,7 @@ internal fun ContactProfileScreen(
         }
         PilotHeading("Personalise")
         PilotGroup {
-            PilotRow("Groups", Icons.Outlined.Group, profile.groups.joinToString().ifBlank { "Add" }) { act(ProfileAction.EDIT) }
+            PilotRow("Groups", Icons.Outlined.Group, profile.groups.joinToString().ifBlank { "Add" }) { act(ProfileAction.GROUPS) }
             PilotRow("Call wallpaper", Icons.Outlined.Image, profile.wallpaper) { act(ProfileAction.WALLPAPER) }
             PilotRow("Ringtone", Icons.Outlined.MusicNote, profile.ringtone, divider = false) { act(ProfileAction.RINGTONE) }
         }

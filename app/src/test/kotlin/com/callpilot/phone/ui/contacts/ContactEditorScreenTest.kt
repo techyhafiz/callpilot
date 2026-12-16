@@ -32,7 +32,7 @@ class ContactEditorScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `new contact shows upfront fields with categories and collapsed more fields`() {
+    fun `new contact shows primary fields and reveals groups on demand`() {
         val state = ContactEditorState(
             isNewContact = true,
             availableAccounts = listOf(
@@ -60,6 +60,8 @@ class ContactEditorScreenTest {
         composeRule.onNodeWithText("First name").assertIsDisplayed()
         composeRule.onNodeWithText("Last name").assertIsDisplayed()
         composeRule.onNodeWithText("Add number").assertIsDisplayed()
+        composeRule.onNodeWithText("Family").assertDoesNotExist()
+        composeRule.onNodeWithText("Groups").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Family").assertIsDisplayed()
         composeRule.onNodeWithText("Relatives").assertIsDisplayed()
         composeRule.onNodeWithText("College").assertIsDisplayed()
@@ -155,6 +157,7 @@ class ContactEditorScreenTest {
         composeRule.onNodeWithText("Enter last name").performTextInput("Sharma")
         composeRule.onNodeWithTag("phone_input_1").performTextInput("+919876543210")
 
+        composeRule.onNodeWithText("Groups").performScrollTo().performClick()
         composeRule.onNodeWithText("College").performScrollTo().performClick()
         composeRule.onNodeWithText("Custom").performScrollTo().performClick()
         composeRule.onNodeWithTag("custom_category_input").performScrollTo().performTextInput("Gym")
@@ -254,6 +257,7 @@ class ContactEditorScreenTest {
         }
 
         composeRule.onNodeWithText("Enter first name").performTextInput("Meera")
+        composeRule.onNodeWithText("Groups").performScrollTo().performClick()
         composeRule.onNodeWithText("Custom").performScrollTo().performClick()
         composeRule.onNodeWithTag("custom_category_input").performScrollTo().performTextInput("Hostel")
         composeRule.onNodeWithText("Save").performClick()

@@ -1,5 +1,8 @@
 package com.callpilot.phone.ui.call
 
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import com.callpilot.phone.ui.components.PilotGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.animateFloatAsState
@@ -150,6 +153,7 @@ data class CallParticipantSummary(
     val numberLabel: String,
     val photoUri: String?,
     val isFavorite: Boolean = false,
+    val wallpaper: String? = null,
 )
 
 data class RelayCallUiModel(
@@ -743,7 +747,7 @@ private fun IncomingCallContent(
     onAcceptForAiClick: () -> Unit,
     onCancelAutoAnswer: () -> Unit = {},
 ) {
-    CallStage(Color(0xFFC8F2EA)) {
+    CallStage(Color(0xFFC8F2EA), model.primaryParticipant.wallpaper) {
         val caller = model.primaryParticipant
         Text(listOfNotNull("Incoming call", model.activeSimLabel).joinToString(" · "),
             style = RelayTextTokens.titleMd, color = MaterialTheme.colorScheme.primary)
@@ -791,11 +795,32 @@ private fun IncomingCallContent(
 }
 
 @Composable
-private fun CallStage(tint: Color, content: @Composable ColumnScope.() -> Unit) {
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint, Color(0xFFF3F6F7))))
-            .relayTopBarInsets().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
-    ) {
+private fun CallViewport(
+    tint: Color,
+    wallpaper: String?,
+    padding: Modifier,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint, Color(0xFFF3F6F7))))) {
+        if (!wallpaper.isNullOrBlank()) {
+            AsyncImage(
+                model = wallpaper,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = .24f,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().relayTopBarInsets().navigationBarsPadding().then(padding),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun CallStage(tint: Color, wallpaper: String?, content: @Composable ColumnScope.() -> Unit) {
+    CallViewport(tint, wallpaper, Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
         val viewport = maxHeight
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport),
@@ -868,7 +893,7 @@ private fun WaitingCallContent(
     model: RelayCallUiModel, waiting: CallParticipantSummary,
     accept: () -> Unit, decline: () -> Unit,
 ) {
-    CallStage(Color(0xFFE0ECF9)) {
+    CallStage(Color(0xFFE0ECF9), waiting.wallpaper) {
         Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(20.dp)).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RelayAvatar(model.primaryParticipant.photoUri, model.primaryParticipant.displayName)
@@ -1102,10 +1127,10 @@ private fun OngoingCallContent(
     val rec = model.recordingState
     val recording = rec is CallRecordingManager.State.Recording
     val ready = !model.isEnded
-    BoxWithConstraints(
-        Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFFDDF5F2), Color(0xFFF3F6F7))))
-            .relayTopBarInsets().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+    CallViewport(
+        Color(0xFFDDF5F2),
+        if (model.isConference) null else model.primaryParticipant.wallpaper,
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         val compact = maxHeight < 650.dp
         val landscape = maxHeight < 430.dp && maxWidth > 510.dp

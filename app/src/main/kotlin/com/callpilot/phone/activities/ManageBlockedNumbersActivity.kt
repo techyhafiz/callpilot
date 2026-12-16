@@ -1,7 +1,14 @@
 package com.callpilot.phone.activities
 
-import android.app.Activity
-import android.content.Intent
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import com.callpilot.phone.ui.settings.BlockedCaller
+import com.callpilot.phone.ui.settings.BlockedCallersPage
+import com.callpilot.phone.ui.settings.CallFilter
+import com.callpilot.phone.ui.theme.RelayTheme
 import android.os.Bundle
 import android.widget.EditText
 import org.fossify.commons.dialogs.ConfirmationDialog
@@ -9,147 +16,80 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.BlockedNumber
 import com.callpilot.phone.R
-import com.callpilot.phone.databinding.ActivityManageBlockedNumbersBinding
-import com.callpilot.phone.databinding.ItemBlockedNumberBinding
 import com.callpilot.phone.extensions.config
 
 class ManageBlockedNumbersActivity : SimpleActivity() {
-    private val binding by viewBinding(ActivityManageBlockedNumbersBinding::inflate)
-    private var blockedNumbers = ArrayList<BlockedNumber>()
+    private var blockedNumbers: List<BlockedNumber> = emptyList()
+    private var entries by mutableStateOf<List<BlockedCaller>?>(null)
+    private var filters by mutableStateOf(emptySet<CallFilter>())
+    private var loadVersion = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(binding.root)
-
-        binding.apply {
-            setupEdgeToEdge(padBottomSystem = listOf(manageBlockedNumbersScrollView))
-            setupMaterialScrollListener(manageBlockedNumbersScrollView, manageBlockedNumbersAppbar)
+        enableEdgeToEdge()
+        setContent {
+            RelayTheme {
+                BlockedCallersPage(
+                    entries = entries, filters = filters, update = ::updateFilter,
+                    add = { if (isPhonexaDefaultDialer()) showAddBlockedNumberDialog() else showDefaultDialerDialog() },
+                    unblock = { number ->
+                        blockedNumbers.firstOrNull { it.number == number }?.let(::askConfirmDeleteBlockedNumber)
+                    },
+                    back = { finish() },
+                )
+            }
         }
-
-        val bgColor = getNovaBackgroundColor()
-        binding.manageBlockedNumbersCoordinator.setBackgroundColor(bgColor)
-        binding.manageBlockedNumbersAppbar.setBackgroundColor(bgColor)
-        binding.manageBlockedNumbersToolbar.setBackgroundColor(bgColor)
-
-        updateTextColors(binding.manageBlockedNumbersHolder)
-        binding.addBlockedNumberButton.applyColorFilter(getProperTextColor())
-
-        setupTopAppBar(binding.manageBlockedNumbersAppbar, NavigationIcon.Arrow)
-
-        setupSwitches()
-        setupActions()
-        updateBlockedNumbers()
     }
 
     override fun onResume() {
         super.onResume()
-        setupTopAppBar(binding.manageBlockedNumbersAppbar, NavigationIcon.Arrow)
-        binding.blockUnknownCalls.isChecked = config.blockUnknownNumbers
-        binding.blockHiddenCalls.isChecked = config.blockHiddenNumbers
-        binding.block140Telemarketers.isChecked = config.block140Telemarketers
+        readFilters()
         updateBlockedNumbers()
     }
 
-    private fun setupSwitches() {
-        binding.apply {
-            blockUnknownCalls.isChecked = config.blockUnknownNumbers
-            blockUnknownCallsHolder.setOnClickListener {
-                blockUnknownCalls.toggle()
-                val checked = blockUnknownCalls.isChecked
-                config.blockUnknownNumbers = checked
-                if (isQPlus() && checked && !isCallScreeningRoleHeld()) {
-                    requestCallScreeningRole { granted ->
-                        if (!granted) {
-                            toast(org.fossify.commons.R.string.must_make_default_caller_id_app, length = android.widget.Toast.LENGTH_LONG)
-                            config.blockUnknownNumbers = false
-                            blockUnknownCalls.isChecked = false
-                        }
-                    }
-                }
-            }
-
-            blockHiddenCalls.isChecked = config.blockHiddenNumbers
-            blockHiddenCallsHolder.setOnClickListener {
-                blockHiddenCalls.toggle()
-                val checked = blockHiddenCalls.isChecked
-                config.blockHiddenNumbers = checked
-                if (isQPlus() && checked && !isCallScreeningRoleHeld()) {
-                    requestCallScreeningRole { granted ->
-                        if (!granted) {
-                            toast(org.fossify.commons.R.string.must_make_default_caller_id_app, length = android.widget.Toast.LENGTH_LONG)
-                            config.blockHiddenNumbers = false
-                            blockHiddenCalls.isChecked = false
-                        }
-                    }
-                }
-            }
-
-            block140Telemarketers.isChecked = config.block140Telemarketers
-            block140TelemarketersHolder.setOnClickListener {
-                block140Telemarketers.toggle()
-                val checked = block140Telemarketers.isChecked
-                config.block140Telemarketers = checked
-                if (isQPlus() && checked && !isCallScreeningRoleHeld()) {
-                    requestCallScreeningRole { granted ->
-                        if (!granted && !isPhonexaDefaultDialer()) {
-                            toast(org.fossify.commons.R.string.must_make_default_caller_id_app, length = android.widget.Toast.LENGTH_LONG)
-                        }
-                    }
-                }
-            }
+    private fun readFilters() {
+        filters = buildSet {
+            if (config.blockUnknownNumbers) add(CallFilter.UNKNOWN)
+            if (config.blockHiddenNumbers) add(CallFilter.HIDDEN)
+            if (config.block140Telemarketers) add(CallFilter.PROMOTIONAL)
         }
     }
 
-    private fun setupActions() {
-        binding.addBlockedNumberButton.setOnClickListener {
-            if (!isPhonexaDefaultDialer()) {
-                showDefaultDialerDialog()
-            } else {
-                showAddBlockedNumberDialog()
+    private fun updateFilter(filter: CallFilter, enabled: Boolean) {
+        fun save(value: Boolean) {
+            when (filter) {
+                CallFilter.UNKNOWN -> config.blockUnknownNumbers = value
+                CallFilter.HIDDEN -> config.blockHiddenNumbers = value
+                CallFilter.PROMOTIONAL -> config.block140Telemarketers = value
             }
+            readFilters()
         }
+        if (enabled && isQPlus() && !isCallScreeningRoleHeld()) {
+            requestCallScreeningRole { granted ->
+                val available = granted || (filter == CallFilter.PROMOTIONAL && isPhonexaDefaultDialer())
+                save(available)
+                if (!available) toast(org.fossify.commons.R.string.must_make_default_caller_id_app, length = android.widget.Toast.LENGTH_LONG)
+            }
+        } else save(enabled)
     }
 
     private fun updateBlockedNumbers() {
-        ensureBackgroundThread {
-            getBlockedNumbersWithContact { numbers ->
-                blockedNumbers = numbers
-                runOnUiThread {
-                    bindBlockedNumbers()
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val version = ++loadVersion
+            val format = config.formatPhoneNumbers
+            ensureBackgroundThread {
+                getBlockedNumbersWithContact { numbers ->
+                    val rows = numbers.map { caller ->
+                        BlockedCaller(caller.number, if (format) caller.number.formatPhoneNumber() else caller.number, caller.contactName)
+                    }
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing && loadVersion == version) {
+                            blockedNumbers = numbers
+                            entries = rows
+                        }
+                    }
                 }
-            }
-        }
-    }
-
-    private fun bindBlockedNumbers() {
-        binding.blockedNumbersContainer.removeAllViews()
-        if (blockedNumbers.isEmpty()) {
-            binding.manageBlockedNumbersEmpty.beVisible()
-        } else {
-            binding.manageBlockedNumbersEmpty.beGone()
-            val textColor = getProperTextColor()
-            val secondaryTextColor = textColor.adjustAlpha(0.7f)
-
-            for (blockedNumber in blockedNumbers) {
-                val itemBinding = ItemBlockedNumberBinding.inflate(layoutInflater, binding.blockedNumbersContainer, false)
-                val numberToDisplay = if (config.formatPhoneNumbers) blockedNumber.number.formatPhoneNumber() else blockedNumber.number
-                itemBinding.blockedNumberText.text = numberToDisplay
-                itemBinding.blockedNumberText.setTextColor(textColor)
-
-                val name = blockedNumber.contactName
-                if (!name.isNullOrEmpty() && name != blockedNumber.number) {
-                    itemBinding.blockedNumberContactName.text = name
-                    itemBinding.blockedNumberContactName.setTextColor(secondaryTextColor)
-                    itemBinding.blockedNumberContactName.beVisible()
-                } else {
-                    itemBinding.blockedNumberContactName.beGone()
-                }
-
-                itemBinding.deleteBlockedNumberIcon.setOnClickListener {
-                    askConfirmDeleteBlockedNumber(blockedNumber)
-                }
-
-                binding.blockedNumbersContainer.addView(itemBinding.root)
             }
         }
     }

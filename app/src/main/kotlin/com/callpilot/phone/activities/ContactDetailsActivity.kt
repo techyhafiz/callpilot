@@ -308,6 +308,7 @@ class ContactDetailsActivity : SimpleActivity() {
             ProfileAction.BACK -> finish()
             ProfileAction.FAVOURITE -> toggleFavorite()
             ProfileAction.EDIT -> showEditContactDialog()
+            ProfileAction.GROUPS -> showEditContactDialog(openGroups = true)
             ProfileAction.CALL -> startCallWithConfirmationCheck(number, contactName)
             ProfileAction.MESSAGE -> launchSendSMSIntent(number)
             ProfileAction.VIDEO -> launchVideoCall(number)
@@ -874,6 +875,7 @@ class ContactDetailsActivity : SimpleActivity() {
                 if (state != null) {
                     ContactEditorScreen(
                         state = state,
+                        openGroups = expandEditorGroups,
                         onStateChange = { editorState = it },
                         onClose = { closeContactEditor(finishIfNew = true) },
                         onSave = { submit -> handleEditorSave(state, submit) },
@@ -1050,7 +1052,10 @@ class ContactDetailsActivity : SimpleActivity() {
         }
     }
 
-    private fun showEditContactDialog() {
+    private var expandEditorGroups = false
+
+    private fun showEditContactDialog(openGroups: Boolean = false) {
+        expandEditorGroups = openGroups
         if (contactId != -1L && !isContactLoaded) {
             autoEditPending = true
             return

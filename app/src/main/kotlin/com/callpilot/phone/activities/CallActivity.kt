@@ -86,6 +86,7 @@ class CallActivity : SimpleActivity() {
     private var hasPlayedDisconnectHaptic = false
     private var previousCallState: Int = -1
     private var resolvedContacts by mutableStateOf<Map<String, CallContact>>(emptyMap())
+    private var wallpaperByCallKey by mutableStateOf<Map<String, String>>(emptyMap())
     private var favoriteByCallKey by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private val resolvedFullContactKeys = mutableSetOf<String>()
     private var availableSims by mutableStateOf<List<SIMAccount>>(emptyList())
@@ -518,6 +519,7 @@ class CallActivity : SimpleActivity() {
             numberLabel = resolved.numberLabel,
             photoUri = resolved.photoUri.takeIf { it.isNotBlank() },
             isFavorite = isFav,
+            wallpaper = wallpaperByCallKey[key],
         )
     }
 
@@ -535,6 +537,7 @@ class CallActivity : SimpleActivity() {
         val activeKeys = calls.map { callKey(it) }.toSet()
         if (resolvedContacts.keys.any { it !in activeKeys }) {
             resolvedContacts = resolvedContacts.filterKeys { it in activeKeys }
+            wallpaperByCallKey = wallpaperByCallKey.filterKeys { it in activeKeys }
             favoriteByCallKey = favoriteByCallKey.filterKeys { it in activeKeys }
             resolvedFullContactKeys.removeAll { full -> full.substringBefore(':') !in activeKeys }
         }
@@ -548,12 +551,16 @@ class CallActivity : SimpleActivity() {
             }
             if (resolvedFullContactKeys.add(resolvedKey)) {
                 getCallContact(applicationContext, call) { contact ->
-                    val isFav = contact.number.isNotBlank() &&
-                        ContactsCache.getContactByNumber(contact.number)?.starred == 1
+                    val person = contact.number.takeIf { it.isNotBlank() }?.let { ContactsCache.getContactByNumber(it) }
+                    val wallpaper = person?.contactId?.toLong()?.takeIf { it > 0L }?.let {
+                        config.getContactCustomBackground(it)
+                    }
                     runOnUiThread {
-                        if (!isDestroyed && !isFinishing) {
+                        if (!isDestroyed && !isFinishing && resolvedKey in resolvedFullContactKeys) {
                             resolvedContacts = resolvedContacts + (key to contact)
-                            favoriteByCallKey = favoriteByCallKey + (key to isFav)
+                            favoriteByCallKey = favoriteByCallKey + (key to (person?.starred == 1))
+                            wallpaperByCallKey = if (wallpaper.isNullOrBlank()) wallpaperByCallKey - key
+                                else wallpaperByCallKey + (key to wallpaper)
                         }
                     }
                 }

@@ -1,5 +1,10 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import com.callpilot.phone.ui.components.*
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -846,6 +851,107 @@ private fun PersonaEditorView(
 }
 
 @Composable
+internal fun CallerRuleOptions(
+    inherited: String,
+    modePolicies: Map<AssistantMode, GroupCallAction>,
+    onPolicies: (Map<AssistantMode, GroupCallAction>) -> Unit,
+    personas: List<AiPersonaProfile>,
+    selectedPersonaId: String?,
+    onPersona: (String?) -> Unit,
+    selectedLang: GroupLanguage?,
+    onLanguage: (GroupLanguage?) -> Unit,
+    allowDefaultLanguage: Boolean,
+    speakingStyle: @Composable () -> Unit,
+) {
+    val modes = AssistantMode.entries.filter { it != AssistantMode.OFF }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    var selectedPolicyMode by remember { mutableStateOf<AssistantMode?>(null) }
+    fun toggle(name: String) { expanded = if (expanded == name) null else name }
+    val languageTitle: (GroupLanguage) -> String = {
+        if (it == GroupLanguage.ADAPTIVE) "Match the caller" else it.label
+    }
+    val actions = modes.map { modePolicies[it]?.takeUnless { action -> action == GroupCallAction.MODE_DEFAULT } }.distinct()
+    val varies = actions.size > 1
+    val common = actions.singleOrNull()
+    PilotHeading("When a mode is on")
+    PilotGroup {
+        PilotRow(inherited, Icons.Outlined.Tune, selected = !varies && common == null) {
+            onPolicies(emptyMap())
+        }
+        PilotRow("Ring directly", Icons.Outlined.NotificationsNone, selected = common == GroupCallAction.RING_DIRECTLY) {
+            onPolicies(modes.associateWith { GroupCallAction.RING_DIRECTLY })
+        }
+        PilotRow("Let Jarvis answer", Icons.Outlined.AutoAwesome, selected = common == GroupCallAction.SCREEN_FIRST, divider = false) {
+            onPolicies(modes.associateWith { GroupCallAction.SCREEN_FIRST })
+        }
+    }
+
+    PilotHeading("Personalise")
+    PilotGroup {
+        val personality = personas.firstOrNull { it.id == selectedPersonaId }
+        PilotRow("Personality", Icons.Outlined.PersonOutline, personality?.name ?: "Use default") { toggle("personality") }
+        if (expanded == "personality") {
+            PilotRow("Use default", Icons.Outlined.PersonOutline, selected = selectedPersonaId == null) {
+                onPersona(null)
+                expanded = null
+            }
+            personas.forEach { persona ->
+                PilotRow(persona.name, Icons.Outlined.PersonOutline, selected = selectedPersonaId == persona.id) {
+                    onPersona(persona.id)
+                    expanded = null
+                }
+            }
+        }
+        PilotRow("Language", Icons.Outlined.Language, selectedLang?.let(languageTitle) ?: "Use default") { toggle("language") }
+        if (expanded == "language") {
+            if (allowDefaultLanguage) PilotRow("Use default", Icons.Outlined.Language, selected = selectedLang == null) {
+                onLanguage(null)
+                expanded = null
+            }
+            GroupLanguage.entries.forEach { language ->
+                PilotRow(languageTitle(language), Icons.Outlined.Language, selected = selectedLang == language) {
+                    onLanguage(language)
+                    expanded = null
+                }
+            }
+        }
+        PilotRow("Rules by mode", Icons.Outlined.Schedule, if (varies) "Custom" else "Same for all") { toggle("modes") }
+        if (expanded == "modes") {
+            modes.forEach { mode ->
+                val current = modePolicies[mode]
+                val title = when (current) {
+                    GroupCallAction.SCREEN_FIRST -> "Jarvis answers"
+                    GroupCallAction.RING_DIRECTLY -> "Ring directly"
+                    GroupCallAction.MODE_DEFAULT -> "Mode default"
+                    null -> "Use default"
+                }
+                PilotRow(mode.label, Icons.Outlined.Schedule, title) {
+                    selectedPolicyMode = mode.takeUnless { it == selectedPolicyMode }
+                }
+                if (selectedPolicyMode == mode) {
+                    RelayFlowRow(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        StudioSelectableChip("Use default", current == null) {
+                            onPolicies(modePolicies - mode)
+                            selectedPolicyMode = null
+                        }
+                        StudioSelectableChip("Ring my phone", current == GroupCallAction.RING_DIRECTLY) {
+                            onPolicies(modePolicies + (mode to GroupCallAction.RING_DIRECTLY))
+                            selectedPolicyMode = null
+                        }
+                        StudioSelectableChip("Jarvis answers", current == GroupCallAction.SCREEN_FIRST) {
+                            onPolicies(modePolicies + (mode to GroupCallAction.SCREEN_FIRST))
+                            selectedPolicyMode = null
+                        }
+                    }
+                }
+            }
+        }
+        PilotRow("Speaking style", Icons.Outlined.RecordVoiceOver, divider = false) { toggle("style") }
+    }
+    if (expanded == "style") speakingStyle()
+}
+
+@Composable
 fun ContactPersonaOverrideSheetContent(
     contactName: String,
     phoneNumber: String,
@@ -870,7 +976,6 @@ fun ContactPersonaOverrideSheetContent(
     val existing = resolvedProfile.contactOverride
     var selectedPersonaId by remember(existing) { mutableStateOf(existing?.assignedPersonaId) }
     var selectedLang by remember(existing) { mutableStateOf(existing?.defaultLanguage) }
-    var selectedPolicyMode by remember(existing) { mutableStateOf(AssistantMode.BUSY) }
     var modePolicies by remember(existing) { mutableStateOf(existing?.modePolicies.orEmpty()) }
     var toneTags by remember(existing) { mutableStateOf(existing?.toneTags.orEmpty()) }
     var selectedReplyLen by remember(existing) { mutableStateOf(existing?.replyLength) }
@@ -884,7 +989,7 @@ fun ContactPersonaOverrideSheetContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .callPilotBackground()
             .then(
                 if (applyTopBarInsets) {
                     Modifier.relayTopBarInsets()
@@ -911,14 +1016,14 @@ fun ContactPersonaOverrideSheetContent(
                 Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column {
                     Text(
-                        text = "$labelName • AI Persona",
+                        text = labelName,
                         style = RelayTextTokens.titleLg,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = resolvedProfile.sourceLabel,
+                        text = "Caller rules",
                         style = RelayTextTokens.labelSm,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -929,159 +1034,87 @@ fun ContactPersonaOverrideSheetContent(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-            modifier = Modifier.fillMaxWidth(),
+        CallerRuleOptions(
+            inherited = resolvedProfile.callerGroup?.let { "Use ${it.name} rules" } ?: "Follow answering mode",
+            modePolicies = modePolicies,
+            onPolicies = { modePolicies = it },
+            personas = personas,
+            selectedPersonaId = selectedPersonaId,
+            onPersona = { selectedPersonaId = it },
+            selectedLang = selectedLang,
+            onLanguage = { selectedLang = it },
+            allowDefaultLanguage = true,
         ) {
-            Text(
-                text = "Priority: This Contact -> Caller Group -> Global Active Persona. Any fields left on 'Inherit' follow ${resolvedProfile.callerGroup?.name ?: "Global"} automatically.",
-                style = RelayTextTokens.bodySm,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
+            StudioFieldLabel("Tone")
+            StudioToneTagRows(
+                selectedTags = toneTags,
+                onToggleTag = { tag ->
+                    toneTags = if (tag in toneTags) toneTags - tag else toneTags + tag
+                },
+            )
+
+            StudioFieldLabel("Reply length")
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StudioSelectableChip(
+                    label = "Use default",
+                    selected = selectedReplyLen == null,
+                    onClick = { selectedReplyLen = null },
+                )
+                ReplyLength.entries.forEach { len ->
+                    StudioSelectableChip(
+                        label = len.label,
+                        selected = selectedReplyLen == len,
+                        onClick = { selectedReplyLen = len },
+                    )
+                }
+            }
+
+            StudioFieldLabel("How Jarvis introduces itself")
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StudioSelectableChip(
+                    label = "Use default",
+                    selected = selectedDisclosure == null,
+                    onClick = { selectedDisclosure = null },
+                )
+                AiDisclosureMode.entries.forEach { mode ->
+                    StudioSelectableChip(
+                        label = mode.label,
+                        selected = selectedDisclosure == mode,
+                        onClick = { selectedDisclosure = mode },
+                    )
+                }
+            }
+
+            StudioFieldLabel("Instructions for $labelName")
+            StudioTextField(
+                value = tonePromptInput,
+                onValueChange = { tonePromptInput = it },
+                placeholder = "Ask about the assignment",
+                minHeight = 70,
+            )
+
+            StudioFieldLabel("Greeting")
+            StudioTextField(
+                value = greetingInput,
+                onValueChange = { greetingInput = it },
+                placeholder = "How to greet $labelName",
+                minHeight = 46,
+            )
+
+            StudioFieldLabel("Things to avoid, separated by commas")
+            StudioTextField(
+                value = avoidRulesInput,
+                onValueChange = { avoidRulesInput = it },
+                placeholder = "Jokes, slang",
+                minHeight = 44,
             )
         }
-
-        StudioFieldLabel("Assigned Persona")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = selectedPersonaId == null,
-                onClick = { selectedPersonaId = null },
-            )
-            personas.forEach { persona ->
-                StudioSelectableChip(
-                    label = persona.name,
-                    selected = selectedPersonaId == persona.id,
-                    onClick = { selectedPersonaId = persona.id },
-                )
-            }
-        }
-
-        StudioFieldLabel("Language Override")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = selectedLang == null,
-                onClick = { selectedLang = null },
-            )
-            GroupLanguage.entries.forEach { lang ->
-                StudioSelectableChip(
-                    label = lang.label,
-                    selected = selectedLang == lang,
-                    onClick = { selectedLang = lang },
-                )
-            }
-        }
-
-        StudioFieldLabel("Call Action by Assistant Mode")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            AssistantMode.entries.filter { it != AssistantMode.OFF }.forEach { mode ->
-                val hasOverride = modePolicies.containsKey(mode)
-                StudioSelectableChip(
-                    label = if (hasOverride) "${mode.label} •" else mode.label,
-                    selected = selectedPolicyMode == mode,
-                    onClick = { selectedPolicyMode = mode },
-                )
-            }
-        }
-        val activeModeAction = modePolicies[selectedPolicyMode]
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = activeModeAction == null,
-                onClick = { modePolicies = modePolicies - selectedPolicyMode },
-            )
-            listOf(GroupCallAction.SCREEN_FIRST, GroupCallAction.RING_DIRECTLY).forEach { act ->
-                StudioSelectableChip(
-                    label = act.label,
-                    selected = activeModeAction == act,
-                    onClick = { modePolicies = modePolicies + (selectedPolicyMode to act) },
-                )
-            }
-        }
-
-        StudioFieldLabel("Tone Vibe Tags")
-        StudioToneTagRows(
-            selectedTags = toneTags,
-            onToggleTag = { tag ->
-                toneTags = if (tag in toneTags) toneTags - tag else toneTags + tag
-            },
-        )
-
-        StudioFieldLabel("Reply Length")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = selectedReplyLen == null,
-                onClick = { selectedReplyLen = null },
-            )
-            ReplyLength.entries.forEach { len ->
-                StudioSelectableChip(
-                    label = len.label,
-                    selected = selectedReplyLen == len,
-                    onClick = { selectedReplyLen = len },
-                )
-            }
-        }
-
-        StudioFieldLabel("AI Identity Disclosure")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = selectedDisclosure == null,
-                onClick = { selectedDisclosure = null },
-            )
-            AiDisclosureMode.entries.forEach { mode ->
-                StudioSelectableChip(
-                    label = mode.label,
-                    selected = selectedDisclosure == mode,
-                    onClick = { selectedDisclosure = mode },
-                )
-            }
-        }
-
-        StudioFieldLabel("Special Instructions for $labelName")
-        StudioTextField(
-            value = tonePromptInput,
-            onValueChange = { tonePromptInput = it },
-            placeholder = "e.g. Address respectfully as Sir; always ask if assignment update needed",
-            minHeight = 70,
-        )
-
-        StudioFieldLabel("Custom Opening Greeting (Optional)")
-        StudioTextField(
-            value = greetingInput,
-            onValueChange = { greetingInput = it },
-            placeholder = "Optional greeting line specifically for $labelName",
-            minHeight = 46,
-        )
-
-        StudioFieldLabel("Never-Say / Avoid Rules (comma-separated)")
-        StudioTextField(
-            value = avoidRulesInput,
-            onValueChange = { avoidRulesInput = it },
-            placeholder = "e.g. Never joke, Never use yaar",
-            minHeight = 44,
-        )
 
         RelayAdaptiveButtonRow(
             horizontalSpacing = 10.dp,
@@ -1094,7 +1127,7 @@ fun ContactPersonaOverrideSheetContent(
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Text("Reset to Inherited", maxLines = 1, softWrap = false)
+                    Text("Reset to default", maxLines = 1, softWrap = false)
                 }
             } else {
                 TextButton(
@@ -1123,7 +1156,7 @@ fun ContactPersonaOverrideSheetContent(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
-                Text("Save Rule", style = RelayTextTokens.labelLg, maxLines = 1, softWrap = false)
+                Text("Save rules", style = RelayTextTokens.labelLg, maxLines = 1, softWrap = false)
             }
         }
     }

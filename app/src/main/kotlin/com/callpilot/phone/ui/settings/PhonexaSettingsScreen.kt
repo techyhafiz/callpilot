@@ -960,7 +960,7 @@ private fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsSwitchRow(
     title: String,
     subtitle: String? = null,
     icon: ImageVector? = null,

@@ -1,5 +1,15 @@
 package com.callpilot.phone.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import com.callpilot.phone.ui.settings.SpeedDialPage
+import com.callpilot.phone.ui.settings.BlockedCallersPage
+import com.callpilot.phone.ui.settings.BlockedCaller
+import com.callpilot.phone.ui.settings.CallFilter
+import com.callpilot.phone.models.SpeedDial
 import android.app.Application
 import android.provider.CallLog.Calls
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -259,7 +269,7 @@ class RelayComposeUiTest {
 
         composeRule.onNodeWithText("All").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Missed").performClick()
+        composeRule.onNode(hasText("Missed") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(RecentFilter.MISSED), selectedFilters)
 
@@ -340,7 +350,6 @@ class RelayComposeUiTest {
         var waitingAccepted = false
         var waitingDeclined = false
         var model by mutableStateOf(baseModel)
-        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             RelayTheme {
                 RelayCallRootScreen(
@@ -369,13 +378,13 @@ class RelayComposeUiTest {
                 )
             }
         }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Let Jarvis answer").assertIsDisplayed()
         composeRule.onNodeWithText("Answer").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Decline").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         assertTrue(accepted)
         assertTrue(declined)
@@ -383,16 +392,16 @@ class RelayComposeUiTest {
         composeRule.runOnIdle {
             model = baseModel.copy(isIncoming = false, connected = true, statusText = "00:42")
         }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Mute").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("End call").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Let Jarvis take over").performClick()
         assertTrue(takeoverRequested)
         composeRule.runOnIdle { model = model.copy(waitingParticipant = participant.copy(displayName = "Grace Hopper")) }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Grace Hopper").assertIsDisplayed()
         composeRule.onNodeWithText("Hold & answer").performClick()
         composeRule.onNodeWithText("Decline").performClick()
@@ -403,10 +412,9 @@ class RelayComposeUiTest {
     }
 
     @Test
-    fun askAiToCallSheetRendersSuggestionsWithoutCrash() {
+    fun askAiRequiresInstructionsAndExplicitConfirmationBeforeCalling() {
         var placedNumber = ""
         var placedObjective = ""
-        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             RelayTheme {
                 AskAiToCallSheetContent(
@@ -422,19 +430,56 @@ class RelayComposeUiTest {
                 )
             }
         }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Review call").assertIsNotEnabled()
         composeRule.onNodeWithText("Quick suggestions").assertIsDisplayed()
         composeRule.onNodeWithText("Reschedule").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithText("Review call").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Review call").assertIsEnabled().performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertEquals("", placedNumber)
         composeRule.onNodeWithText("Place call").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         assertEquals("+15550101", placedNumber)
         assertTrue(placedObjective.contains("reschedule", ignoreCase = true))
+    }
+
+    @Test
+    fun speedDialOpensTheRightSlotAndClearsOnlyTheChosenShortcut() {
+        var requested = 0
+        var removed = emptySet<Int>()
+        composeRule.setContent {
+            RelayTheme {
+                SpeedDialPage(listOf(SpeedDial(1, "", ""), SpeedDial(2, "5550102", "Morgan")),
+                    assign = { requested = it.id }, remove = { removed = it }, back = {})
+            }
+        }
+        composeRule.onNodeWithText("Assign contact").performClick()
+        assertEquals(1, requested)
+        composeRule.onNodeWithContentDescription("Remove shortcut 2").performClick()
+        assertEquals(setOf(2), removed)
+        assertEquals(1, requested)
+    }
+
+    @Test
+    fun blockListShowsNamesAndRoutesTheOriginalNumberToConfirmation() {
+        var filter: CallFilter? = null
+        var target = ""
+        composeRule.setContent {
+            RelayTheme {
+                BlockedCallersPage(listOf(BlockedCaller("5550102", "555 0102", "Morgan")),
+                    filters = emptySet(), update = { value, on -> if (on) filter = value },
+                    add = {}, unblock = { target = it }, back = {})
+            }
+        }
+        composeRule.onNodeWithText("Hidden numbers").performClick()
+        assertEquals(CallFilter.HIDDEN, filter)
+        composeRule.onNodeWithText("Morgan").assertIsDisplayed()
+        composeRule.onNodeWithText("555 0102").assertIsDisplayed()
+        composeRule.onNodeWithText("Unblock").performClick()
+        assertEquals("5550102", target)
     }
 
     @Test
@@ -1146,7 +1191,7 @@ class RelayComposeUiTest {
             composeRule.onNodeWithText("Frequent contacts").assertIsDisplayed()
             composeRule.onNodeWithText("Ada Lovelace").assertIsDisplayed()
             composeRule.onNodeWithText("Groups").performClick()
-            composeRule.onNodeWithText("College").performClick()
+            composeRule.onNode(hasText("College") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("College AI Policy").assertIsDisplayed()
             composeRule.onNodeWithText("Edit Rule").assertIsDisplayed()
@@ -1511,13 +1556,15 @@ class RelayComposeUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Prof. Sharma • AI Persona").assertIsDisplayed()
+        composeRule.onNodeWithText("Prof. Sharma").assertIsDisplayed()
+        composeRule.onNodeWithText("Formal").assertDoesNotExist()
+        composeRule.onNodeWithText("Speaking style").performScrollTo().performClick()
         composeRule.onNodeWithText("Formal").performScrollTo().performClick()
-        composeRule.onNodeWithText("Save Rule").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save rules").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue("Formal" in savedTags)
 
-        composeRule.onNodeWithText("Reset to Inherited").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset to default").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(resetCalled)
     }
@@ -1612,13 +1659,16 @@ class RelayComposeUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Call Action by Assistant Mode").performScrollTo()
-        composeRule.onNodeWithText("Driving").performClick()
-        composeRule.onNodeWithText("Ring directly").performScrollTo().performClick()
-        composeRule.onNodeWithText("Save Rule").performScrollTo().performClick()
+        composeRule.onNodeWithText("Let Jarvis answer").performClick()
+        composeRule.onNodeWithText("Rules by mode").performScrollTo().performClick()
+        composeRule.onNodeWithText("Driving").performScrollTo().performClick()
+        composeRule.onNodeWithText("Ring my phone").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save rules").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals(GroupCallAction.RING_DIRECTLY, savedPolicies[AssistantMode.DRIVING])
+        assertEquals(GroupCallAction.SCREEN_FIRST, savedPolicies[AssistantMode.BUSY])
+        assertTrue(AssistantMode.OFF !in savedPolicies)
     }
 
     @Test
@@ -2032,7 +2082,7 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        val titleBounds = composeRule.onNodeWithText("Ada Lovelace • AI Persona").getBoundsInRoot()
+        val titleBounds = composeRule.onNodeWithText("Ada Lovelace").getBoundsInRoot()
         val statusBarDp = with(composeRule.density) { 120.toDp() }
         assertTrue(
             "Contact persona header (${titleBounds.top}) must sit below status bar ($statusBarDp)",

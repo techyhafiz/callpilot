@@ -1,5 +1,9 @@
 package com.callpilot.phone.ui.contacts
 
+import androidx.compose.material.icons.outlined.Group
+import com.callpilot.phone.ui.components.PilotGroup
+import com.callpilot.phone.ui.components.PilotRow
+import com.callpilot.phone.ui.components.callPilotBackground
 import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -221,9 +225,11 @@ fun ContactEditorScreen(
     onAddCustomCategory: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onRemovePhoto: () -> Unit = {},
+    openGroups: Boolean = false,
 ) {
     var showAccountSheet by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var groupsExpanded by rememberSaveable { mutableStateOf(openGroups) }
     var showMoreFields by rememberSaveable { mutableStateOf(false) }
     var addingCustomCategory by remember { mutableStateOf(false) }
     var customCategoryDraft by remember { mutableStateOf("") }
@@ -321,11 +327,11 @@ fun ContactEditorScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .callPilotBackground(),
     ) {
         // Sticky Top Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = Color.Transparent,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -730,204 +736,169 @@ fun ContactEditorScreen(
                 }
             }
 
-            // Card 4: Category Card (Presets + User Custom)
-            Surface(
-                shape = CardShape,
-                color = RelayTheme.colors.surfaceContainerLowest,
-                border = BorderStroke(1.dp, CardBorderColor),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+            PilotGroup {
+                PilotRow(
+                    title = "Groups",
+                    icon = Icons.Outlined.Group,
+                    value = state.selectedCategories.joinToString().ifBlank { "None" },
+                    divider = groupsExpanded,
+                ) { groupsExpanded = !groupsExpanded }
+                if (groupsExpanded) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = "CATEGORY",
-                            style = RelayTextTokens.labelSm.copy(letterSpacing = 0.8.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = if (state.selectedCategories.isNotEmpty()) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                RelayTheme.colors.surfaceContainerLow
-                            },
+                        CategoryFlowWrap(
+                            horizontalGap = 8.dp,
+                            verticalGap = 8.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = if (state.selectedCategories.isNotEmpty()) {
-                                    "${state.selectedCategories.size} selected"
-                                } else {
-                                    "Optional"
-                                },
-                                style = RelayTextTokens.labelSm.copy(fontSize = 10.sp, letterSpacing = 0.2.sp),
-                                color = if (state.selectedCategories.isNotEmpty()) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outline
-                                },
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-
-                    CategoryFlowWrap(
-                        horizontalGap = 8.dp,
-                        verticalGap = 8.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        state.availableCategories.forEach { category ->
-                            val isSelected = state.selectedCategories.any { it.equals(category, ignoreCase = true) }
-                            Surface(
-                                onClick = {
-                                    if (!state.isSaving) {
-                                        val nextSelected = if (isSelected) {
-                                            state.selectedCategories.filterNot { it.equals(category, ignoreCase = true) }
-                                        } else {
-                                            state.selectedCategories + category
+                            state.availableCategories.forEach { category ->
+                                val isSelected = state.selectedCategories.any { it.equals(category, ignoreCase = true) }
+                                Surface(
+                                    onClick = {
+                                        if (!state.isSaving) {
+                                            val nextSelected = if (isSelected) {
+                                                state.selectedCategories.filterNot { it.equals(category, ignoreCase = true) }
+                                            } else {
+                                                state.selectedCategories + category
+                                            }
+                                            onStateChange(state.copy(selectedCategories = nextSelected))
                                         }
-                                        onStateChange(state.copy(selectedCategories = nextSelected))
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLow,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else CardBorderColor,
-                                ),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    },
+                                    shape = CircleShape,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary else CardBorderColor,
+                                    ),
                                 ) {
-                                    if (isSelected) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = category,
+                                            style = RelayTextTokens.labelMd,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!addingCustomCategory) {
+                                Surface(
+                                    onClick = {
+                                        if (!state.isSaving) {
+                                            customCategoryDraft = ""
+                                            addingCustomCategory = true
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Check,
+                                            imageVector = Icons.Outlined.Add,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(14.dp),
                                         )
-                                    }
-                                    Text(
-                                        text = category,
-                                        style = RelayTextTokens.labelMd,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!addingCustomCategory) {
-                            Surface(
-                                onClick = {
-                                    if (!state.isSaving) {
-                                        customCategoryDraft = ""
-                                        addingCustomCategory = true
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Add,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = "Custom",
-                                        style = RelayTextTokens.labelMd,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = addingCustomCategory) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = RelayTheme.colors.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                ) {
-                                    if (customCategoryDraft.isEmpty()) {
                                         Text(
-                                            text = "New category (e.g. Gym, Hostel)...",
-                                            style = RelayTextTokens.bodySm,
-                                            color = Color(0xFF8A9596),
+                                            text = "Custom",
+                                            style = RelayTextTokens.labelMd,
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
-                                    BasicTextField(
-                                        value = customCategoryDraft,
-                                        onValueChange = { customCategoryDraft = it.take(32) },
-                                        singleLine = true,
-                                        textStyle = RelayTextTokens.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        keyboardOptions = KeyboardOptions(
-                                            capitalization = KeyboardCapitalization.Words,
-                                            imeAction = ImeAction.Done,
-                                        ),
-                                        keyboardActions = KeyboardActions(onDone = { commitCustomCategory() }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("custom_category_input"),
-                                    )
                                 }
                             }
+                        }
 
-                            Surface(
-                                onClick = commitCustomCategory,
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primary,
+                        AnimatedVisibility(visible = addingCustomCategory) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = "Add",
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                )
-                            }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RelayTheme.colors.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    ) {
+                                        if (customCategoryDraft.isEmpty()) {
+                                            Text(
+                                                text = "New category (e.g. Gym, Hostel)...",
+                                                style = RelayTextTokens.bodySm,
+                                                color = Color(0xFF8A9596),
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = customCategoryDraft,
+                                            onValueChange = { customCategoryDraft = it.take(32) },
+                                            singleLine = true,
+                                            textStyle = RelayTextTokens.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(
+                                                capitalization = KeyboardCapitalization.Words,
+                                                imeAction = ImeAction.Done,
+                                            ),
+                                            keyboardActions = KeyboardActions(onDone = { commitCustomCategory() }),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("custom_category_input"),
+                                        )
+                                    }
+                                }
 
-                            IconButton(
-                                onClick = {
-                                    addingCustomCategory = false
-                                    customCategoryDraft = ""
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Cancel custom category",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Surface(
+                                    onClick = commitCustomCategory,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                ) {
+                                    Text(
+                                        text = "Add",
+                                        style = RelayTextTokens.labelMd,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        addingCustomCategory = false
+                                        customCategoryDraft = ""
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Cancel custom category",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
