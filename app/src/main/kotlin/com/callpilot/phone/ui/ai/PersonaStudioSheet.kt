@@ -1,5 +1,6 @@
 package com.callpilot.phone.ui.ai
 
+import com.callpilot.phone.ui.components.*
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -205,12 +206,12 @@ fun PersonaStudioSheetContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Persona Studio",
+                    text = "Personality",
                     style = RelayTextTokens.headlineMd,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Switch voice vibe, clone Jarvis, or generate your own persona",
+                    text = "Choose a style",
                     style = RelayTextTokens.bodySm,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -238,154 +239,84 @@ fun PersonaStudioSheetContent(
         val studioActivePersona = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
         val studioCurrentVoice = AiVaultStore.effectiveVoiceName(context, studioActivePersona)
         GeminiVoicePickerCard(
-            title = "Active Gemini Voice (${studioActivePersona.name})",
+            title = "Voice",
             selectedVoiceId = studioCurrentVoice,
             ownerName = settings.ownerName,
             onOpenPicker = { showStudioVoicePicker = true },
         )
 
-        personas.forEach { persona ->
-            val selected = persona.id == activePersonaId
-            Surface(
-                onClick = {
-                    onSwitchPersona(persona.id)
-                    feedbackBanner = "Switched active persona to ${persona.name}"
-                },
-                shape = RoundedCornerShape(16.dp),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                } else {
-                    RelayTheme.colors.surfaceContainerLow
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+        PilotGroup {
+            personas.forEachIndexed { index, persona ->
+                val voice = AiSettingsStore.voiceDisplayLabel(AiVaultStore.effectiveVoiceName(context, persona))
+                PilotRow(
+                    title = persona.name, icon = Icons.Outlined.AutoAwesome, selected = persona.id == activePersonaId,
+                    detail = "$voice · ${persona.defaultLanguage.label}", divider = index != personas.lastIndex,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = persona.name,
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (persona.isLockedDefault) {
-                                    SmallStudioTag("Default")
-                                }
-                                if (selected) {
-                                    SmallStudioTag("Active", primary = true)
-                                }
-                            }
-                            val shownVoice = AiSettingsStore.voiceDisplayLabel(
-                                if (persona.isLockedDefault) AiVaultStore.effectiveVoiceName(context, persona) else persona.voiceName,
-                            )
-                            Text(
-                                text = "${persona.defaultLanguage.label} • Voice $shownVoice • ${persona.replyLength.label}",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = "Active persona",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = persona.ownerStylePrompt.replace("{owner}", settings.ownerName.ifBlank { "Owner" }),
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    if (persona.toneTags.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            persona.toneTags.take(4).forEach { tag -> SmallStudioTag(tag) }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StudioActionChip(
-                            icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                            label = "Hear Greeting",
-                            onClick = {
-                                val resolvedVoice = if (persona.isLockedDefault) {
-                                    AiVaultStore.effectiveVoiceName(context, persona)
-                                } else {
-                                    persona.voiceName
-                                }
-                                speakPreview(
-                                    persona.name,
-                                    persona.customGreeting,
-                                    persona.defaultLanguage,
-                                    persona.addressOwnerAs,
-                                    resolvedVoice,
-                                )
-                            },
-                        )
-                        StudioActionChip(
-                            icon = Icons.Outlined.Edit,
-                            label = if (persona.isLockedDefault) "Clone & Customize" else "Edit",
-                            onClick = {
-                                editingPersona = if (persona.isLockedDefault) {
-                                    persona.copy(
-                                        id = "",
-                                        name = "${persona.name} Custom",
-                                        isLockedDefault = false,
-                                    )
-                                } else {
-                                    persona
-                                }
-                            },
-                        )
-                        StudioActionChip(
-                            icon = Icons.Outlined.ContentCopy,
-                            label = "Share JSON",
-                            onClick = {
-                                val json = AiVaultStore.exportPersonaPresetJson(persona, settings.ownerName)
-                                copyToClipboard(context, "CallPilot Persona ${persona.name}", json)
-                                feedbackBanner = "Copied sanitized '${persona.name}' preset JSON"
-                            },
-                        )
-                        if (!persona.isLockedDefault) {
-                            StudioActionChip(
-                                icon = Icons.Outlined.DeleteOutline,
-                                label = "Delete",
-                                onClick = {
-                                    if (AiVaultStore.deletePersona(context, persona.id)) {
-                                        feedbackBanner = "Deleted '${persona.name}'"
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    onSwitchPersona(persona.id)
+                    feedbackBanner = null
                 }
+            }
+        }
+        val persona = studioActivePersona
+        PilotHeading("${persona.name} options")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StudioActionChip(
+                icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                label = "Hear Greeting",
+                onClick = {
+                    val resolvedVoice = if (persona.isLockedDefault) {
+                        AiVaultStore.effectiveVoiceName(context, persona)
+                    } else {
+                        persona.voiceName
+                    }
+                    speakPreview(
+                        persona.name,
+                        persona.customGreeting,
+                        persona.defaultLanguage,
+                        persona.addressOwnerAs,
+                        resolvedVoice,
+                    )
+                },
+            )
+            StudioActionChip(
+                icon = Icons.Outlined.Edit,
+                label = if (persona.isLockedDefault) "Clone & Customize" else "Edit",
+                onClick = {
+                    editingPersona = if (persona.isLockedDefault) {
+                        persona.copy(
+                            id = "",
+                            name = "${persona.name} Custom",
+                            isLockedDefault = false,
+                        )
+                    } else {
+                        persona
+                    }
+                },
+            )
+            StudioActionChip(
+                icon = Icons.Outlined.ContentCopy,
+                label = "Share JSON",
+                onClick = {
+                    val json = AiVaultStore.exportPersonaPresetJson(persona, settings.ownerName)
+                    copyToClipboard(context, "CallPilot Persona ${persona.name}", json)
+                    feedbackBanner = "Copied sanitized '${persona.name}' preset JSON"
+                },
+            )
+            if (!persona.isLockedDefault) {
+                StudioActionChip(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "Delete",
+                    onClick = {
+                        if (AiVaultStore.deletePersona(context, persona.id)) {
+                            feedbackBanner = "Deleted '${persona.name}'"
+                        }
+                    },
+                )
             }
         }
 
@@ -489,7 +420,7 @@ fun PersonaStudioSheetContent(
                 activePersonaLabel = personas.firstOrNull { it.id == activePersonaId }?.name,
                 onSelectVoice = { chosenVoice ->
                     val updated = AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
-                    feedbackBanner = "Switched Jarvis voice to $updated"
+                    feedbackBanner = "Voice changed to ${AiSettingsStore.voiceDisplayLabel(updated)}"
                 },
                 onDismiss = { showStudioVoicePicker = false },
             )
@@ -592,86 +523,91 @@ private fun PersonaEditorView(
             )
         }
 
-        // 1-Line Magic AI Generator
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        var showGenerator by remember { mutableStateOf(false) }
+        TextButton(onClick = { showGenerator = !showGenerator }) {
+            Text(if (showGenerator) "Close suggestions" else "Suggest a speaking style")
+        }
+        if (showGenerator) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "1-Line Magic AI Generator",
-                        style = RelayTextTokens.labelLg,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                StudioTextField(
-                    value = magicPrompt,
-                    onValueChange = { magicPrompt = it },
-                    placeholder = "e.g. Strict executive secretary for clients in crisp English",
-                    minHeight = 46,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = magicNotice ?: "Auto-fills style, voice, tags & boundaries",
-                        style = RelayTextTokens.labelSm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (magicPrompt.isBlank() || isGenerating) return@Button
-                            isGenerating = true
-                            magicNotice = null
-                            scope.launch {
-                                val draft = onGenerateMagic(magicPrompt)
-                                nameInput = draft.name
-                                ownerPromptInput = draft.ownerStylePrompt
-                                callerPromptInput = draft.callerStylePrompt
-                                defaultLang = draft.defaultLanguage
-                                addressAsInput = draft.addressOwnerAs
-                                voiceName = draft.voiceName
-                                toneTags = draft.toneTags
-                                replyLength = draft.replyLength
-                                aiDisclosure = draft.aiDisclosure
-                                customGreetingInput = draft.customGreeting
-                                catchphrasesInput = draft.catchphrases.joinToString(", ")
-                                avoidRulesInput = draft.avoidRules.joinToString(", ")
-                                isGenerating = false
-                                magicNotice = if (draft.usedAi) "Drafted with Gemini AI" else "Drafted offline preset"
-                            }
-                        },
-                        shape = CircleShape,
-                        enabled = !isGenerating && magicPrompt.isNotBlank(),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Describe how I should speak",
+                            style = RelayTextTokens.labelLg,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    StudioTextField(
+                        value = magicPrompt,
+                        onValueChange = { magicPrompt = it },
+                        placeholder = "e.g. Strict executive secretary for clients in crisp English",
+                        minHeight = 46,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = magicNotice ?: "Auto-fills style, voice, tags & boundaries",
+                            style = RelayTextTokens.labelSm,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (magicPrompt.isBlank() || isGenerating) return@Button
+                                isGenerating = true
+                                magicNotice = null
+                                scope.launch {
+                                    val draft = onGenerateMagic(magicPrompt)
+                                    nameInput = draft.name
+                                    ownerPromptInput = draft.ownerStylePrompt
+                                    callerPromptInput = draft.callerStylePrompt
+                                    defaultLang = draft.defaultLanguage
+                                    addressAsInput = draft.addressOwnerAs
+                                    voiceName = draft.voiceName
+                                    toneTags = draft.toneTags
+                                    replyLength = draft.replyLength
+                                    aiDisclosure = draft.aiDisclosure
+                                    customGreetingInput = draft.customGreeting
+                                    catchphrasesInput = draft.catchphrases.joinToString(", ")
+                                    avoidRulesInput = draft.avoidRules.joinToString(", ")
+                                    isGenerating = false
+                                    magicNotice = if (draft.usedAi) "Drafted with Gemini AI" else "Drafted offline preset"
+                                }
+                            },
+                            shape = CircleShape,
+                            enabled = !isGenerating && magicPrompt.isNotBlank(),
+                        ) {
+                            if (isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text("Generate with AI", style = RelayTextTokens.labelMd)
                         }
-                        Text("Generate with AI", style = RelayTextTokens.labelMd)
                     }
                 }
             }
@@ -683,7 +619,7 @@ private fun PersonaEditorView(
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioFieldLabel("Persona Name")
+                StudioFieldLabel("Name")
                 StudioTextField(value = nameInput, onValueChange = { nameInput = it }, placeholder = "e.g. Executive", minHeight = 44)
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -693,7 +629,7 @@ private fun PersonaEditorView(
         }
 
         GeminiVoicePickerCard(
-            title = "Gemini Live Voice",
+            title = "Voice",
             selectedVoiceId = voiceName,
             ownerName = ownerName,
             onOpenPicker = { showEditorVoicePicker = true },

@@ -503,6 +503,7 @@ fun ScheduledCallReviewSheetContent(
 
 @Composable
 fun AddMemoryRuleSheetContent(
+    initialScope: MemoryScope = MemoryScope.CONTACT_SPECIFIC,
     contacts: List<Contact>,
     onSave: (
         instruction: String,
@@ -515,7 +516,7 @@ fun AddMemoryRuleSheetContent(
     onDismiss: () -> Unit,
 ) {
     var instruction by remember { mutableStateOf("") }
-    var scope by remember { mutableStateOf(MemoryScope.CONTACT_SPECIFIC) }
+    var scope by remember(initialScope) { mutableStateOf(initialScope) }
     var contactQuery by remember { mutableStateOf("") }
     var selectedContactName by remember { mutableStateOf<String?>(null) }
     var selectedContactNumber by remember { mutableStateOf<String?>(null) }

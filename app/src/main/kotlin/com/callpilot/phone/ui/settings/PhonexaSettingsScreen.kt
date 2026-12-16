@@ -1,5 +1,10 @@
 package com.callpilot.phone.ui.settings
 
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import com.callpilot.phone.ui.components.*
+import com.callpilot.phone.ai.GroupLanguage
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -124,31 +129,20 @@ data class SettingsUiSnapshot(
 enum class SettingsGroupPage(
     val pageTitle: String,
     val pageSubtitle: String,
+    val terms: String = "",
 ) {
-    ROOT(
-        pageTitle = "Settings",
-        pageSubtitle = "Choose a group to manage CallPilot",
-    ),
-    JARVIS_PERSONAS(
-        pageTitle = "Jarvis & Personas",
-        pageSubtitle = "Active persona, voice, dictionary, home cards & widgets",
-    ),
-    AI_ENGINES(
-        pageTitle = "AI Engines & Call Bridge",
-        pageSubtitle = "API keys, Wireless Call Bridge, offline Hindi STT & tests",
-    ),
-    SPAM_BLOCKING(
-        pageTitle = "Spam & Call Blocking",
-        pageSubtitle = "Caller ID shield, auto-reject filters & blocklist",
-    ),
-    CALLING_DIALER(
-        pageTitle = "Calling, Dialer & Recordings",
-        pageSubtitle = "Default phone app, call recording, speed dial & audio",
-    ),
-    CONTACTS_BACKUP(
-        pageTitle = "Contacts, Sync & Backups",
-        pageSubtitle = "Contact display, Google sync, language & VCF/JSON backups",
-    ),
+    ROOT("Settings", ""),
+    JARVIS_PERSONAS("Jarvis", "Voice, personality and language", "persona dictionary words name"),
+    AI_ENGINES("Advanced", "AI services and call setup", "key api gemini groq connection bridge wireless microphone test offline hindi audio speech"),
+    SPAM_BLOCKING("Privacy & blocking", "Spam and blocked numbers", "unknown hidden private caller id telemarketers filters 140"),
+    CALLING_DIALER("Calls", "SIM, keypad and recordings", "phone default dialer speed dial confirmation swipe ringtone vibrate audio beeps sensor proximity fullscreen volume history"),
+    CONTACTS_BACKUP("Contacts", "Accounts, sync and backups", "google surname name format import export history restore vcf number shortcuts"),
+    APPEARANCE("Appearance", "Home screen and widgets", "language english date time mode inbox favourites favorites cards"),
+    ;
+
+    fun matches(query: String): Boolean = query.trim().split(' ').all { word ->
+        "$pageTitle $pageSubtitle $terms".contains(word, ignoreCase = true)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,6 +213,9 @@ fun PhonexaSettingsScreen(
         PhonexaAdbBridgeManager.refreshStatus(context)
     }
 
+    var query by rememberSaveable { mutableStateOf("") }
+    var showLanguage by rememberSaveable { mutableStateOf(false) }
+    val language = personas.firstOrNull { it.id == activePersonaId }?.defaultLanguage ?: GroupLanguage.HINDI
     var activePage by rememberSaveable(initialGroup) { mutableStateOf(initialGroup) }
     var showAiSetupSheet by remember { mutableStateOf(false) }
     var focusPersonaSectionOnSetup by remember { mutableStateOf(false) }
@@ -250,11 +247,11 @@ fun PhonexaSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .callPilotBackground(),
     ) {
         // Light Top App Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = Color.Transparent,
             shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -282,38 +279,11 @@ fun PhonexaSettingsScreen(
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activePage.pageTitle,
-                            style = RelayTextTokens.headlineMd,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = activePage.pageSubtitle,
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (snapshot.canLaunchCallingAccounts &&
-                        (activePage == SettingsGroupPage.ROOT || activePage == SettingsGroupPage.CALLING_DIALER)
-                    ) {
-                        Surface(
-                            onClick = onOpenCallingAccounts,
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLow,
-                        ) {
-                            Text(
-                                text = "SIM / SIP",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = activePage.pageTitle, modifier = Modifier.weight(1f),
+                        style = if (activePage == SettingsGroupPage.ROOT) RelayTextTokens.displayLgMobile else RelayTextTokens.headlineLg,
+                    )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
         }
 
@@ -345,112 +315,81 @@ fun PhonexaSettingsScreen(
             ) {
                 when (targetPage) {
                     SettingsGroupPage.ROOT -> {
-                        item(key = "group_jarvis_personas") {
-                            SettingsGroupCard(
-                                icon = Icons.Outlined.AutoAwesome,
-                                title = "Jarvis & Personas",
-                                subtitle = "Active: $activePersonaName • $resolvedVoiceLabel • Home cards & widgets",
-                                badgeText = activePersonaName,
-                                onClick = { activePage = SettingsGroupPage.JARVIS_PERSONAS },
-                            )
+                        item("search") {
+                            RelaySearchBar(query = query, onQueryChange = { query = it }, placeholder = "Search settings")
                         }
-                        item(key = "group_ai_engines") {
-                            SettingsGroupCard(
-                                icon = Icons.Outlined.SettingsEthernet,
-                                title = "AI Engines & Call Bridge",
-                                subtitle = when {
-                                    bridgeBroken -> bridgeState.errorMessage ?: bridgeState.statusDetail
-                                    aiSettings.geminiApiKey.isNotBlank() ->
-                                        "Gemini ready • Call Bridge $bridgeBadge • Hinglish/Hindi STT & tests"
-                                    else ->
-                                        "Gemini API key needed • Call Bridge $bridgeBadge & diagnostics"
-                                },
-                                badgeText = bridgeBadge,
-                                badgeSuccess = bridgeOn,
-                                badgeError = bridgeBroken,
-                                badgeWarning = !bridgeOn && !bridgeBroken,
-                                onClick = { activePage = SettingsGroupPage.AI_ENGINES },
-                            )
+                        val pages = listOf(
+                            SettingsGroupPage.JARVIS_PERSONAS, SettingsGroupPage.CALLING_DIALER,
+                            SettingsGroupPage.CONTACTS_BACKUP, SettingsGroupPage.SPAM_BLOCKING,
+                            SettingsGroupPage.APPEARANCE, SettingsGroupPage.AI_ENGINES,
+                        )
+                        val needle = query.trim().lowercase()
+                        val results = pages.filter { it.matches(needle) }
+                        if (needle.isNotEmpty()) {
+                            val shortcuts = listOf<Pair<String, () -> Unit>>(
+                                "Voice" to { showVoicePickerSheet = true },
+                                "Personality" to { showPersonaStudioSheet = true },
+                                "Jarvis language" to { showLanguage = true },
+                                "Dictionary" to onOpenAiDictionary,
+                                "Speed dial" to onOpenSpeedDial,
+                                "Saved recordings" to onOpenSavedRecordings,
+                                "Call recording" to onOpenCallRecordingSetup,
+                                "Blocked numbers" to onOpenManageBlocked,
+                                "Date and time" to onOpenDateTimeFormat,
+                                "Call setup" to onRerunSetupWizard,
+                            ).filter { it.first.contains(needle, ignoreCase = true) }
+                            if (shortcuts.isNotEmpty()) item("direct") {
+                                PilotGroup {
+                                    shortcuts.forEachIndexed { i, (label, action) ->
+                                        PilotRow(label, Icons.Outlined.Search, divider = i != shortcuts.lastIndex, action = action)
+                                    }
+                                }
+                            }
+                            if (shortcuts.isEmpty() && results.isEmpty()) item("empty") {
+                                Text("No matching settings", Modifier.padding(16.dp), style = RelayTextTokens.bodyLg)
+                            }
                         }
-                        item(key = "group_spam_blocking") {
-                            SettingsGroupCard(
-                                icon = Icons.Outlined.Shield,
-                                title = "Spam & Call Blocking",
-                                subtitle = "${if (snapshot.hasCallScreeningRole) "Caller ID Shield on" else "Shield permission needed"} • 140 telemarketers, unknown & blocklist",
-                                badgeText = if (snapshot.hasCallScreeningRole) "$activeBlockCount/3 on" else "Setup",
-                                badgeSuccess = snapshot.hasCallScreeningRole && activeBlockCount > 0,
-                                onClick = { activePage = SettingsGroupPage.SPAM_BLOCKING },
-                            )
-                        }
-                        item(key = "group_calling_dialer") {
-                            SettingsGroupCard(
-                                icon = Icons.Outlined.Call,
-                                title = "Calling, Dialer & Recordings",
-                                subtitle = "${if (snapshot.isDefaultDialer) "CallPilot Default" else "Set Default Dialer"} • Recordings, speed dial & call behavior",
-                                badgeText = if (snapshot.isDefaultDialer) "Default" else "Set",
-                                badgeSuccess = snapshot.isDefaultDialer,
-                                onClick = { activePage = SettingsGroupPage.CALLING_DIALER },
-                            )
-                        }
-                        item(key = "group_contacts_backup") {
-                            SettingsGroupCard(
-                                icon = Icons.Outlined.People,
-                                title = "Contacts, Sync & Backups",
-                                subtitle = "Name format, click action, Google Sync, language & VCF/JSON backups",
-                                onClick = { activePage = SettingsGroupPage.CONTACTS_BACKUP },
-                            )
+                        listOf(pages.take(1), pages.subList(1, 4), pages.takeLast(2)).forEachIndexed { index, section ->
+                            val visible = section.filter { it in results }
+                            if (visible.isNotEmpty()) item("group_$index") {
+                                PilotGroup {
+                                    visible.forEachIndexed { i, page ->
+                                        val summary = when (page) {
+                                            SettingsGroupPage.JARVIS_PERSONAS -> "$activePersonaName · $resolvedVoiceLabel · ${language.label}"
+                                            SettingsGroupPage.SPAM_BLOCKING -> if (activeBlockCount > 0) "$activeBlockCount filters on · Blocked numbers" else page.pageSubtitle
+                                            SettingsGroupPage.CALLING_DIALER -> if (snapshot.isDefaultDialer) "Default phone · Keypad and recordings" else page.pageSubtitle
+                                            else -> page.pageSubtitle
+                                        }
+                                        SettingsCategory(page, summary) { activePage = page }
+                                        if (i < visible.lastIndex) HorizontalDivider(Modifier.padding(start = 67.dp))
+                                    }
+                                }
+                            }
                         }
                     }
 
                     SettingsGroupPage.JARVIS_PERSONAS -> {
                         item(key = "jarvis_persona_voice") {
-                            SettingsSectionGroup(title = "Persona & Voice") {
-                                val currentVoiceOption = AiSettingsStore.voiceOptionFor(
-                                    AiVaultStore.effectiveVoiceName(context),
-                                )
-                                SettingsNavRow(
-                                    icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                                    title = "Choose Jarvis Voice & Hear Samples",
-                                    subtitle = "${currentVoiceOption.id} (${currentVoiceOption.tagline}) • Listen to sample dialogs & pick voice",
-                                    badgeText = currentVoiceOption.id,
-                                    onClick = { showVoicePickerSheet = true },
-                                )
-                                SettingsDivider()
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.AutoAwesome,
-                                    title = "Persona Studio",
-                                    subtitle = "Switch active persona, create with AI, customize tone & preview (${personas.size})",
-                                    badgeText = activePersonaName,
-                                    onClick = { showPersonaStudioSheet = true },
-                                )
-                                SettingsDivider()
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.AutoAwesome,
-                                    title = "Persona, Owner Name & Voice",
-                                    subtitle = "Voice: $resolvedVoiceLabel • Owner: ${aiSettings.ownerName}",
-                                    onClick = {
-                                        focusPersonaSectionOnSetup = true
-                                        showAiSetupSheet = true
-                                    },
-                                )
-                                SettingsDivider()
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.Psychology,
-                                    title = "AI Dictionary",
-                                    subtitle = if (snapshot.aiDictionaryCount > 0) {
-                                        "${snapshot.aiDictionaryCount} saved words & contact spellings"
-                                    } else {
-                                        "Add names & custom spellings for accurate STT"
-                                    },
-                                    onClick = onOpenAiDictionary,
-                                )
+                            PilotGroup {
+                                PilotRow("Voice", Icons.Outlined.GraphicEq, resolvedVoiceLabel) { showVoicePickerSheet = true }
+                                PilotRow("Personality", Icons.Outlined.Psychology, activePersonaName) { showPersonaStudioSheet = true }
+                                PilotRow("Language", Icons.Outlined.Language, language.label) { showLanguage = true }
+                                PilotRow("Your name", Icons.Outlined.Person, aiSettings.ownerName) {
+                                    focusPersonaSectionOnSetup = true
+                                    showAiSetupSheet = true
+                                }
+                                PilotRow("Dictionary", Icons.Outlined.MenuBook, snapshot.aiDictionaryCount.toString(),
+                                    divider = false, action = onOpenAiDictionary)
                             }
                         }
+                    }
+
+                    SettingsGroupPage.APPEARANCE -> {
                         item(key = "jarvis_cards_widgets") {
-                            SettingsSectionGroup(title = "Home & Jarvis Cards") {
+                            SettingsSectionGroup(title = "Home screen") {
                                 SettingsSwitchRow(
                                     icon = Icons.Outlined.AutoAwesome,
-                                    title = "Show Action Inbox on Home",
+                                    title = "Urgent messages and upcoming calls",
                                     subtitle = "Pin upcoming scheduled AI calls & urgent caller notes on Home",
                                     checked = snapshot.showHomeActionInbox,
                                     onCheckedChange = onToggleShowHomeActionInbox,
@@ -458,7 +397,7 @@ fun PhonexaSettingsScreen(
                                 SettingsDivider()
                                 SettingsSwitchRow(
                                     icon = Icons.Outlined.Call,
-                                    title = "Show Favorites on Home",
+                                    title = "Favourites",
                                     subtitle = "Show 1-tap Favorites strip at top of Home",
                                     checked = snapshot.showHomeFavorites,
                                     onCheckedChange = onToggleShowHomeFavorites,
@@ -466,8 +405,8 @@ fun PhonexaSettingsScreen(
                                 SettingsDivider()
                                 SettingsSwitchRow(
                                     icon = Icons.Outlined.AutoAwesome,
-                                    title = "Show Mode bar on Jarvis",
-                                    subtitle = "Show quick mode switcher & timer bar in the Jarvis tab",
+                                    title = "Answering mode shortcut",
+                                    subtitle = "Keep answering mode near the top of Jarvis",
                                     checked = snapshot.showJarvisModeBar,
                                     onCheckedChange = onToggleShowJarvisModeBar,
                                 )
@@ -477,17 +416,42 @@ fun PhonexaSettingsScreen(
                             SettingsSectionGroup(title = "Home Screen Widgets") {
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Widgets,
-                                    title = "Pin Jarvis Control Home Widget",
+                                    title = "Jarvis widget",
                                     subtitle = "Switch modes & open Ask Jarvis / Self Call from your home screen",
                                     onClick = onPinJarvisWidget,
                                 )
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Widgets,
-                                    title = "Pin Action Inbox Home Widget",
+                                    title = "Inbox widget",
                                     subtitle = "View scheduled AI calls & urgent summaries on your home screen",
                                     onClick = onPinInboxWidget,
                                 )
+                            }
+                        }
+                        item("formats") {
+                            SettingsSectionGroup("Language and time") {
+                                SettingsNavRow(
+                                    title = "Date & time format",
+                                    subtitle = "Customize timestamps across call history",
+                                    onClick = onOpenDateTimeFormat,
+                                )
+                                if (snapshot.showAppLanguageRow) {
+                                    SettingsDivider()
+                                    SettingsNavRow(
+                                        title = "App language",
+                                        subtitle = snapshot.languageLabel,
+                                        onClick = onOpenLanguageSettings,
+                                    )
+                                }
+                                if (snapshot.showUseEnglishToggle) {
+                                    SettingsDivider()
+                                    SettingsSwitchRow(
+                                        title = "Use English",
+                                        checked = snapshot.useEnglish,
+                                        onCheckedChange = onToggleUseEnglish,
+                                    )
+                                }
                             }
                         }
                     }
@@ -497,7 +461,7 @@ fun PhonexaSettingsScreen(
                             SettingsSectionGroup(title = "Keys & Call Bridge") {
                                 SettingsNavRow(
                                     icon = Icons.Outlined.SettingsEthernet,
-                                    title = "Gemini / Groq Keys & Call Bridge",
+                                    title = "AI services and call audio",
                                     subtitle = when {
                                         bridgeBroken -> bridgeState.errorMessage ?: bridgeState.statusDetail
                                         aiSettings.geminiApiKey.isNotBlank() ->
@@ -517,7 +481,7 @@ fun PhonexaSettingsScreen(
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.RestartAlt,
-                                    title = "Re-run CallPilot Setup Wizard",
+                                    title = "Run setup again",
                                     subtitle = "Walk through permissions, AI keys, personas & caller groups again",
                                     onClick = onRerunSetupWizard,
                                 )
@@ -527,7 +491,7 @@ fun PhonexaSettingsScreen(
                             SettingsSectionGroup(title = "Speech & Diagnostics") {
                                 SettingsSwitchRow(
                                     icon = Icons.Outlined.GraphicEq,
-                                    title = "Groq Whisper Hinglish Rescue",
+                                    title = "Improve Hinglish recognition",
                                     subtitle = "Refines mixed Hindi/English & digits during live calls",
                                     checked = aiState.useGroqRescue,
                                     onCheckedChange = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
@@ -537,7 +501,7 @@ fun PhonexaSettingsScreen(
                                 val indicReady = curIndic is IndicModelState.Ready
                                 SettingsSwitchRow(
                                     icon = Icons.Outlined.GraphicEq,
-                                    title = "IndicConformer-HI (Offline Hindi STT)",
+                                    title = "Offline Hindi recognition",
                                     subtitle = when (curIndic) {
                                         is IndicModelState.Ready -> "Installed (${curIndic.sizeMb} MB)"
                                         is IndicModelState.Downloading -> "Downloading..."
@@ -550,7 +514,7 @@ fun PhonexaSettingsScreen(
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Mic,
-                                    title = "Mic & WAV Audio Test Bench",
+                                    title = "Test the microphone or a recording",
                                     subtitle = "Test Jarvis STT & voice latency safely without placing a call",
                                     onClick = { showTestBenchSheet = true },
                                 )
@@ -638,7 +602,7 @@ fun PhonexaSettingsScreen(
 
                     SettingsGroupPage.CALLING_DIALER -> {
                         item(key = "calling_core") {
-                            SettingsSectionGroup(title = "Dialer & Recordings") {
+                            SettingsSectionGroup(title = "Phone and recordings") {
                                 SettingsNavRow(
                                     icon = Icons.Outlined.PhoneAndroid,
                                     title = "Default Phone App",
@@ -658,21 +622,21 @@ fun PhonexaSettingsScreen(
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Call,
-                                    title = "Call Recording Setup",
-                                    subtitle = "Configure Shizuku & scrcpy native call recording",
+                                    title = "Call recording",
+                                    subtitle = "Set up recording on this device",
                                     onClick = onOpenCallRecordingSetup,
                                 )
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.GraphicEq,
-                                    title = "Saved Call Recordings",
+                                    title = "Saved recordings",
                                     subtitle = "Listen, share, or manage saved call recordings",
                                     onClick = onOpenSavedRecordings,
                                 )
                                 SettingsDivider()
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Dialpad,
-                                    title = "Manage Speed Dial",
+                                    title = "Speed dial",
                                     subtitle = "Assign quick-call contacts to keys 2–9",
                                     onClick = onOpenSpeedDial,
                                 )
@@ -688,7 +652,7 @@ fun PhonexaSettingsScreen(
                             }
                         }
                         item(key = "calling_behavior_audio") {
-                            SettingsSectionGroup(title = "Call Handling & Audio") {
+                            SettingsSectionGroup(title = "Call controls and sound") {
                                 SettingsSwitchRow(
                                     title = "Group subsequent calls",
                                     subtitle = "Combine repeated calls from the same contact in History",
@@ -763,7 +727,7 @@ fun PhonexaSettingsScreen(
 
                     SettingsGroupPage.CONTACTS_BACKUP -> {
                         item(key = "contacts_display_sync") {
-                            SettingsSectionGroup(title = "Contacts & Google Sync") {
+                            SettingsSectionGroup(title = "Names and accounts") {
                                 SettingsNavRow(
                                     title = "On contact click",
                                     subtitle = snapshot.onContactClickLabel,
@@ -808,29 +772,7 @@ fun PhonexaSettingsScreen(
                             }
                         }
                         item(key = "formats_backup") {
-                            SettingsSectionGroup(title = "Formats & Backups") {
-                                SettingsNavRow(
-                                    title = "Date & time format",
-                                    subtitle = "Customize timestamps across call history",
-                                    onClick = onOpenDateTimeFormat,
-                                )
-                                if (snapshot.showAppLanguageRow) {
-                                    SettingsDivider()
-                                    SettingsNavRow(
-                                        title = "App language",
-                                        subtitle = snapshot.languageLabel,
-                                        onClick = onOpenLanguageSettings,
-                                    )
-                                }
-                                if (snapshot.showUseEnglishToggle) {
-                                    SettingsDivider()
-                                    SettingsSwitchRow(
-                                        title = "Use English",
-                                        checked = snapshot.useEnglish,
-                                        onCheckedChange = onToggleUseEnglish,
-                                    )
-                                }
-                                SettingsDivider()
+                            SettingsSectionGroup(title = "Backups") {
                                 SettingsNavRow(
                                     title = "Export contacts (.vcf)",
                                     onClick = onExportContacts,
@@ -858,6 +800,19 @@ fun PhonexaSettingsScreen(
         }
     }
 
+    if (showLanguage) {
+        PilotSheet("Language", { showLanguage = false }) {
+            PilotGroup {
+                GroupLanguage.entries.forEach { choice ->
+                    PilotRow(if (choice == GroupLanguage.ADAPTIVE) "Match the caller" else choice.label,
+                        Icons.Outlined.Language, selected = choice == language, divider = choice != GroupLanguage.entries.last()) {
+                        AiVaultStore.updateActivePersonaLanguage(context, choice)
+                        showLanguage = false
+                    }
+                }
+            }
+        }
+    }
     if (showAiSetupSheet) {
         RelayModalBottomSheet(
             onDismissRequest = { showAiSetupSheet = false },
@@ -947,94 +902,25 @@ fun PhonexaSettingsScreen(
 }
 
 @Composable
-private fun SettingsGroupCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    badgeText: String? = null,
-    badgeSuccess: Boolean = false,
-    badgeError: Boolean = false,
-    badgeWarning: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
-        color = RelayTheme.colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        shadowElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-                modifier = Modifier.size(42.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = title,
-                    style = RelayTextTokens.titleMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = RelayTextTokens.bodySm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!badgeText.isNullOrBlank()) {
-                val badgeBg = when {
-                    badgeError -> MaterialTheme.colorScheme.errorContainer
-                    badgeSuccess -> RelayTheme.colors.successContainer
-                    badgeWarning -> MaterialTheme.colorScheme.tertiaryContainer
-                    else -> MaterialTheme.colorScheme.secondaryContainer
-                }
-                val badgeFg = when {
-                    badgeError -> MaterialTheme.colorScheme.onErrorContainer
-                    badgeSuccess -> RelayTheme.colors.onSuccessContainer
-                    badgeWarning -> MaterialTheme.colorScheme.onTertiaryContainer
-                    else -> MaterialTheme.colorScheme.onSecondaryContainer
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = badgeBg,
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = RelayTextTokens.labelSm,
-                        color = badgeFg,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+private fun SettingsCategory(page: SettingsGroupPage, summary: String, action: () -> Unit) {
+    val (icon, tint) = when (page) {
+        SettingsGroupPage.JARVIS_PERSONAS -> Icons.Outlined.AutoAwesome to Color(0xFF007E78)
+        SettingsGroupPage.CALLING_DIALER -> Icons.Outlined.Call to Color(0xFF238955)
+        SettingsGroupPage.CONTACTS_BACKUP -> Icons.Outlined.People to Color(0xFF3976BB)
+        SettingsGroupPage.SPAM_BLOCKING -> Icons.Outlined.Shield to Color(0xFF725BBE)
+        SettingsGroupPage.APPEARANCE -> Icons.Outlined.Palette to Color(0xFFB56A25)
+        else -> Icons.Outlined.Tune to Color(0xFF536773)
+    }
+    Row(Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 14.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).background(tint, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(21.dp), tint = Color.White)
         }
+        Column(Modifier.weight(1f)) {
+            Text(page.pageTitle, style = RelayTextTokens.titleLg)
+            Text(summary, style = RelayTextTokens.bodyMd, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
     }
 }
 

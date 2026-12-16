@@ -241,6 +241,7 @@ fun AssistantScreen(
     var showTestBenchSheet by remember { mutableStateOf(false) }
     var showAiSetupSheet by remember { mutableStateOf(false) }
     var showSetupWizardSheet by remember { mutableStateOf(false) }
+    var memoryScope by remember { mutableStateOf(MemoryScope.CONTACT_SPECIFIC) }
     var showAddMemorySheet by remember { mutableStateOf(false) }
     var showScheduleCallSheet by remember { mutableStateOf(false) }
     var showFullJarvisChat by remember { mutableStateOf(false) }
@@ -764,141 +765,64 @@ fun AssistantScreen(
     }
 
     if (showMemorySheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showMemorySheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Memory (${memories.size})",
-                            style = RelayTextTokens.titleLg,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (encryptedWithKeystore) {
-                                "AES-256 Encrypted • Caller-verified privacy"
-                            } else {
-                                "Caller-verified privacy vault"
-                            },
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            showMemorySheet = false
-                            showAddMemorySheet = true
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = "+ Add rule",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-
-                if (memories.isEmpty()) {
-                    Text(
-                        text = "Rules for a specific caller apply only to that saved contact.",
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        var query by remember { mutableStateOf("") }
+        val openEditor: (MemoryScope) -> Unit = { initial ->
+            memoryScope = initial
+            showMemorySheet = false
+            showAddMemorySheet = true
+        }
+        val matching = memories.filter {
+            it.instruction.contains(query, true) || it.targetContactName.orEmpty().contains(query, true)
+        }
+        PilotSheet("Memory", { showMemorySheet = false }) {
+            RelaySearchBar(query, { query = it }, placeholder = "Search memory")
+            listOf("Personal notes" to MemoryScope.OWNER_PRIVATE, "Instructions" to MemoryScope.CONTACT_SPECIFIC).forEach { (label, scopeType) ->
+                PilotHeading(label, "+ Add") { openEditor(scopeType) }
+                val rows = matching.filter { (it.scope == MemoryScope.OWNER_PRIVATE) == (scopeType == MemoryScope.OWNER_PRIVATE) }
+                PilotGroup {
+                    if (rows.isEmpty()) Text(
+                        if (query.isNotBlank()) "No matches" else if (scopeType == MemoryScope.OWNER_PRIVATE)
+                            "Only you can use these notes." else "Tell Jarvis how to handle calls.",
+                        Modifier.padding(16.dp), style = RelayTextTokens.bodyMd,
                     )
-                } else {
-                    val nowMemHeader = System.currentTimeMillis()
-                    val expiredRules = memories.filter { it.expiresAtMs != null && it.expiresAtMs <= nowMemHeader }
-                    if (expiredRules.isNotEmpty()) {
-                        Surface(
-                            onClick = {
-                                expiredRules.forEach { expired ->
-                                    AiVaultStore.deleteMemory(context, expired.id)
-                                }
-                            },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = "Clear ${expiredRules.size} expired rule${if (expiredRules.size == 1) "" else "s"}",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                    memories.forEach { rule ->
-                        val scopeBadge = when (rule.scope) {
-                            MemoryScope.CONTACT_SPECIFIC -> "Contact: ${rule.targetContactName ?: "Verified"}"
+                    rows.forEachIndexed { index, rule ->
+                        val expired = rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true
+                        val audience = when (rule.scope) {
+                            MemoryScope.OWNER_PRIVATE -> "Only you"
+                            MemoryScope.CONTACT_SPECIFIC -> rule.targetContactName ?: "Saved contact"
                             MemoryScope.GENERAL_CALLERS -> "All callers"
-                            MemoryScope.OWNER_PRIVATE -> "Private (Self only)"
                         }
-                        val nowMem = System.currentTimeMillis()
-                        val isExpired = rule.expiresAtMs != null && rule.expiresAtMs <= nowMem
-                        val expText = when {
-                            rule.expiresAtMs == null -> ""
-                            isExpired -> " • Expired"
-                            else -> " • Until ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(rule.expiresAtMs, nowMem)}"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (isExpired) 0.65f else 1f),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = "$scopeBadge • ${rule.timeWindow.shortLabel}$expText",
-                                        style = RelayTextTokens.labelSm,
-                                        color = if (isExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = rule.instruction,
-                                        style = RelayTextTokens.bodySm,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                Switch(
-                                    checked = rule.enabled,
-                                    onCheckedChange = { checked ->
-                                        AiVaultStore.toggleMemoryEnabled(context, rule.id, checked)
-                                    },
-                                )
-                                IconButton(
-                                    onClick = { AiVaultStore.deleteMemory(context, rule.id) },
-                                    modifier = Modifier.size(44.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete memory rule",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                        val expiry = rule.expiresAtMs?.let {
+                            if (expired) " · Expired" else " · Until ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(it, System.currentTimeMillis())}"
+                        }.orEmpty()
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(rule.instruction, style = RelayTextTokens.bodyLg)
+                                Text("$audience · ${rule.timeWindow.shortLabel}$expiry", style = RelayTextTokens.bodySm,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = rule.enabled, enabled = !expired,
+                                onCheckedChange = { AiVaultStore.toggleMemoryEnabled(context, rule.id, it) })
+                            IconButton(onClick = { AiVaultStore.deleteMemory(context, rule.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, "Delete ${rule.instruction}")
                             }
                         }
+                        if (index < rows.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp))
                     }
+                }
+            }
+            val expired = matching.filter { rule -> rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true }
+            if (expired.isNotEmpty()) TextButton(onClick = {
+                expired.forEach { AiVaultStore.deleteMemory(context, it.id) }
+            }) { Text("Clear ${expired.size} expired rules") }
+            PilotHeading("Names and words")
+            PilotGroup {
+                val aliases = contactAliases.filter { it.alias.contains(query, true) || it.contactName.contains(query, true) }
+                PilotRow("Nicknames", Icons.Outlined.People, aliases.size.toString(),
+                    detail = aliases.joinToString(limit = 3) { it.alias }) { showMemorySheet = false; showTrainingStudioSheet = true }
+                PilotRow("Dictionary", Icons.Outlined.MenuBook, aiSettings.dictionaryEntries.size.toString(), divider = false) {
+                    context.startActivity(Intent(context, com.callpilot.phone.activities.AiDictionaryActivity::class.java))
                 }
             }
         }
@@ -1093,6 +1017,7 @@ fun AssistantScreen(
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AddMemoryRuleSheetContent(
+                initialScope = memoryScope,
                 contacts = uiState.contacts,
                 onSave = { instruction, scopeArg, contactName, contactNumber, timeWindow, expiresAtMs ->
                     AiVaultStore.addMemory(
@@ -1159,6 +1084,8 @@ fun AssistantScreen(
                 ownerName = aiSettings.ownerName,
                 activeMode = uiState.assistantMode,
                 messages = chatMessages,
+                onCallForMe = { showFullJarvisChat = false; showAskAiSheet = true },
+                onOpenMemory = { showFullJarvisChat = false; showMemorySheet = true },
                 inputText = commandInput,
                 isBusy = isCommandBusy,
                 isListening = isListeningForCommand,

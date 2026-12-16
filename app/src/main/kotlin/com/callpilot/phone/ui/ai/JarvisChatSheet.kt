@@ -1,5 +1,10 @@
 package com.callpilot.phone.ui.ai
 
+import com.callpilot.phone.ui.components.JarvisOrb
+import com.callpilot.phone.ui.components.callPilotBackground
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -434,6 +439,8 @@ fun JarvisFullChatSheetContent(
     onFeedbackVote: (messageId: Long, vote: FeedbackVote) -> Unit = { _, _ -> },
     onTeachMessage: (JarvisChatMessage) -> Unit = {},
     onCopyMessage: (String) -> Unit = {},
+    onCallForMe: () -> Unit = { onInputChange("Call ") },
+    onOpenMemory: () -> Unit = onOpenTraining,
 ) {
     val cleanAssistant = assistantName.ifBlank { "Jarvis" }
     val cleanOwner = ownerName.ifBlank { "Owner" }
@@ -449,7 +456,7 @@ fun JarvisFullChatSheetContent(
 
     LaunchedEffect(messages.size, isBusy) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size) // +1 for briefing item at index 0
+            listState.animateScrollToItem(messages.lastIndex + if (isBusy) 1 else 0)
         }
     }
 
@@ -457,143 +464,25 @@ fun JarvisFullChatSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.94f)
-            .background(MaterialTheme.colorScheme.surface)
+            .callPilotBackground()
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        // Curated Light Header with Persona Switcher + Train Studio + Voice Read-back + New Chat
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLow,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Surface(
-                    onClick = { showPersonaBar = !showPersonaBar },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = cleanAssistant,
-                            style = RelayTextTokens.titleMd,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.ExpandMore,
-                            contentDescription = "Switch persona",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = when {
-                        isListening -> "Listening to $cleanOwner..."
-                        isBusy -> "$cleanAssistant is thinking..."
-                        !voiceNotice.isNullOrBlank() -> voiceNotice
-                        else -> "${activeMode.label} mode • Spoken to $cleanOwner as $addressOwnerAs"
-                    },
-                    style = RelayTextTokens.labelSm,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 2.dp, top = 2.dp),
-                )
-            }
-            Surface(
-                onClick = onOpenTraining,
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Psychology,
-                        contentDescription = "Train Jarvis",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (trainingRulesCount + aliasesCount > 0) "Train (${trainingRulesCount + aliasesCount})" else "Train",
-                        style = RelayTextTokens.labelSm,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            IconButton(
-                onClick = onToggleVoiceReplies,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = if (voiceRepliesEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
-                    contentDescription = "Toggle voice replies",
-                    tint = if (voiceRepliesEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            if (messages.isNotEmpty()) {
-                Surface(
-                    onClick = { showClearConfirm = true },
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLow,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "New chat",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "New chat",
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+        var menuOpen by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close chat") }
+            Text("Chat", Modifier.weight(1f), style = RelayTextTokens.headlineMd)
+            TextButton(onClick = onOpenMemory) { Text("Memory") }
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreHoriz, "Chat options") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Personality") }, onClick = { menuOpen = false; showPersonaBar = !showPersonaBar })
+                    DropdownMenuItem(text = { Text(if (voiceRepliesEnabled) "Mute replies" else "Read replies aloud") },
+                        onClick = { menuOpen = false; onToggleVoiceReplies() })
+                    DropdownMenuItem(text = { Text("Daily briefing") }, onClick = { menuOpen = false; onSend("/brief") })
+                    DropdownMenuItem(text = { Text("Call for me") }, onClick = { menuOpen = false; onCallForMe() })
+                    DropdownMenuItem(text = { Text("Teach Jarvis") }, onClick = { menuOpen = false; onOpenTraining() })
+                    if (messages.isNotEmpty()) DropdownMenuItem(text = { Text("New chat") }, onClick = { menuOpen = false; showClearConfirm = true })
                 }
             }
         }
@@ -686,116 +575,35 @@ fun JarvisFullChatSheetContent(
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .background(MaterialTheme.colorScheme.surface),
+                .weight(1f),
             contentPadding = PaddingValues(horizontal = RelayDimens.pageMargin, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Live Smart Briefing Card
-            item(key = "live_smart_briefing") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = briefingGreeting,
-                                style = RelayTextTokens.titleMd,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Surface(
-                                onClick = { onSend("/brief") },
-                                shape = CircleShape,
-                                color = RelayTheme.colors.surfaceContainerLowest,
-                            ) {
-                                Text(
-                                    text = "Brief me",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            BriefingPill("${activeMode.label} mode")
-                            BriefingPill("$pendingSchedulesCount scheduled")
-                            if (attentionCount > 0) {
-                                BriefingPill("$attentionCount urgent", urgent = true)
-                            }
-                            BriefingPill("${callerGroups.size} groups • $memoriesCount rules")
-                            if (trainingRulesCount + aliasesCount > 0) {
-                                BriefingPill("$trainingRulesCount trained • $aliasesCount aliases")
-                            }
-                        }
-                    }
-                }
-            }
-
             if (messages.isEmpty()) {
-                item(key = "welcome_bubble") {
-                    JarvisChatBubbleRow(
-                        messageId = 0L,
-                        isUser = false,
-                        assistantName = cleanAssistant,
-                        text = "At your service, $addressOwnerAs. Ask me about missed calls or AI transcripts, place/schedule calls, draft SMS or WhatsApp messages, manage caller shields & groups, or tap Train to teach me your preferences.",
-                        actionBadges = emptyList(),
-                        listedContacts = emptyList(),
-                        quickActions = listOf(
-                            JarvisQuickAction("Daily Briefing", "SEND_PROMPT", payload = "/brief"),
-                            JarvisQuickAction("Missed Calls", "SEND_PROMPT", payload = "/missed"),
-                            JarvisQuickAction("Open Training", "OPEN_TRAINING"),
-                        ),
-                        richCards = emptyList(),
-                        toolTrace = emptyList(),
-                        feedbackVote = FeedbackVote.NONE,
-                        replyToPrompt = null,
-                        isError = false,
-                        timestampLabel = null,
-                        showAvatar = true,
-                        callerGroups = callerGroups,
-                        onQuickAction = onQuickAction,
-                        onAssignSelectedContacts = onAssignSelectedContacts,
-                        onFeedbackVote = onFeedbackVote,
-                        onTeachMessage = {},
-                        onCopyMessage = onCopyMessage,
-                        onRetryPrompt = onSend,
-                    )
-                }
-                item(key = "welcome_chips") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        QUICK_STARTER_PROMPTS.forEach { chipPrompt ->
-                            Surface(
-                                onClick = { onSend(chipPrompt) },
-                                shape = CircleShape,
-                                color = RelayTheme.colors.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            ) {
-                                Text(
-                                    text = chipPrompt,
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
+                item("get_started") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        JarvisOrb(112.dp)
+                        Text("How can I help?", style = RelayTextTokens.headlineLg)
+                        Spacer(Modifier.height(4.dp))
+                        val starters = listOf(
+                            Triple("Daily briefing", Icons.Outlined.WbSunny) { onSend("/brief") },
+                            Triple("Missed calls", Icons.Outlined.CallMissed) { onSend("/missed") },
+                            Triple("Call for me", Icons.Outlined.PhoneInTalk, onCallForMe),
+                            Triple("Teach Jarvis", Icons.Outlined.School, onOpenTraining),
+                        )
+                        starters.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { (label, icon, action) ->
+                                    Surface(onClick = action, color = Color.White, shape = RoundedCornerShape(19.dp),
+                                        modifier = Modifier.weight(1f)) {
+                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                                            Text(label, style = RelayTextTokens.titleMd)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1437,7 +1245,7 @@ internal fun JarvisComposerBar(
             ) {
                 if (inputText.isEmpty()) {
                     Text(
-                        text = "Message $assistantName or tap / for commands...",
+                        text = "Message $assistantName",
                         style = RelayTextTokens.bodySm,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
