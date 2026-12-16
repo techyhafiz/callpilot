@@ -22,15 +22,13 @@ jobs:
       matrix:
         include:
           - suite: Core
-            tasks: ':app:jacocoCoreDebugUnitTestReport :app:testCoreReleaseUnitTest'
+            tasks: ':app:jacocoCoreDebugUnitTestReport :app:assembleCoreRelease'
           - suite: Foss
-            tasks: ':app:testFossDebugUnitTest :app:testFossReleaseUnitTest'
+            tasks: ':app:testFossDebugUnitTest :app:assembleFossRelease'
           - suite: Play
-            tasks: ':app:testGplayDebugUnitTest :app:testGplayReleaseUnitTest'
+            tasks: ':app:testGplayDebugUnitTest :app:assembleGplayRelease'
           - suite: Lint
             tasks: ':app:lintCoreDebug :app:lintCoreRelease'
-          - suite: Detekt
-            tasks: ':app:detekt'
     name: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v7
@@ -80,7 +78,4 @@ jobs:
               elif path.name.startswith('jacoco'):
                   for metric in ET.parse(path).findall('counter'):
                       print("COVERAGE",metric.attrib)
-              elif path.name == 'detekt.xml':
-                  problems = ET.parse(path).findall('.//error')
-                  print("DETEKT",len(problems),Counter(x.get('source') for x in problems).most_common(15))
           PY

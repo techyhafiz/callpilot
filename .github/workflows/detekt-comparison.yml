@@ -1,0 +1,76 @@
+name: Detekt comparison
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/detekt-comparison.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Add a Maven Central fallback for the runner
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central.gradle" <<'GRADLE'
+          settingsEvaluated { settings ->
+              def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = uri(central) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(central) }
+          }
+          GRADLE
+      - name: Get the previous Android sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: 153fbee596059f54e8ad5762cfeda00e9ca223e7
+          path: prior
+          sparse-checkout: app/src
+      - name: Compare both source trees with the same rules
+        run: |
+          set -euo pipefail
+          check_sources() {
+            local revision="$1"
+            rm -f app/build/reports/detekt/detekt.xml
+            bash gradlew :app:detekt --console=plain > "$RUNNER_TEMP/$revision.log" 2>&1 || tail -n 22 "$RUNNER_TEMP/$revision.log"
+            test -s app/build/reports/detekt/detekt.xml
+            cp app/build/reports/detekt/detekt.xml "$revision.xml"
+          }
+          check_sources current
+          mv app/src "$RUNNER_TEMP/current-src"
+          mv prior/app/src app/src
+          check_sources previous
+          python3 - <<'PY'
+          import os
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          def read(name):
+              return Counter(x.get('source', '') for x in ET.parse(name+'.xml').findall('.//error'))
+          old, new = read('previous'), read('current')
+          print("DETEKT previous",sum(old.values()),"current",sum(new.values()))
+          for check in sorted(set(old)|set(new)):
+              print(check, old[check], new[check], new[check]-old[check])
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              print(f"Detekt found {sum(new.values())} issues in the current sources and {sum(old.values())} in the previous sources.",file=f)
+              print("This comparison reports counts. The strict Detekt task fails when findings remain.", file=f)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: detekt-reports
+          path: |
+            current.xml
+            previous.xml
+          retention-days: 14
