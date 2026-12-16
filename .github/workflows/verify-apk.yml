@@ -80,24 +80,43 @@ jobs:
           path: CallPilot-release.apk
           compression-level: 0
           if-no-files-found: error
-      - name: Boot Android 16 and check the installed release
-        timeout-minutes: 17
+      - name: Prepare Android 16 system image
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sudo chown "$(id -un)" /dev/kvm
-          sdkmanager --install "emulator" "platform-tools" "system-images;android-36;google_apis;x86_64"
+          timeout 380 sdkmanager --install "system-images;android-36;google_apis;x86_64"
           echo no | avdmanager create avd --name release --package "system-images;android-36;google_apis;x86_64" --device pixel_6 --force
-          emulator @release -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -memory 3072 -cores 2 > "$RUNNER_TEMP/boot.log" 2>&1 &
-          trap 'tail -n 25 "$RUNNER_TEMP/boot.log"; adb logcat -b crash -d | tail -n 70; adb emu kill || true' EXIT
-          timeout 180 adb wait-for-device
+          emulator -accel-check
+      - name: Start the emulator
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          nohup emulator @release -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -memory 3072 -cores 2 > "$RUNNER_TEMP/boot.log" 2>&1 </dev/null &
+          pid=$!
+          sleep 6
+          kill -0 "$pid"
+          timeout 75 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell getprop ro.product.cpu.abilist
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          adb install -r CallPilot-release.apk
+      - name: Install release and test the accessible UI
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          timeout 60 adb install -r CallPilot-release.apk
           adb logcat -c
           python3 .github/scripts/smoke_android.py
-          if adb logcat -d -b crash | grep -F 'Process: com.callpilot.phone,'; then exit 1; fi
+          adb logcat -d -b crash > "$RUNNER_TEMP/crash.log"
+          if grep -F 'Process: com.callpilot.phone,' "$RUNNER_TEMP/crash.log"; then exit 1; fi
+      - name: Capture emulator diagnostics and stop
+        if: always()
+        run: |
+          tail -n 35 "$RUNNER_TEMP/boot.log" || true
+          timeout 10 adb logcat -b crash -d | tail -n 70 || true
+          timeout 10 adb emu kill || true
