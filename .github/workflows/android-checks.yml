@@ -1,0 +1,86 @@
+name: Android verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-checks.yml'
+      - 'app/src/**'
+      - 'app/build.gradle.kts'
+      - 'gradle/libs.versions.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Core
+            tasks: ':app:jacocoCoreDebugUnitTestReport :app:testCoreReleaseUnitTest'
+          - suite: Foss
+            tasks: ':app:testFossDebugUnitTest :app:testFossReleaseUnitTest'
+          - suite: Play
+            tasks: ':app:testGplayDebugUnitTest :app:testGplayReleaseUnitTest'
+          - suite: Lint
+            tasks: ':app:lintCoreDebug :app:lintCoreRelease'
+          - suite: Detekt
+            tasks: ':app:detekt'
+    name: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Add a Maven Central fallback for the runner
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central.gradle" <<'GRADLE'
+          settingsEvaluated { settings ->
+              def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = uri(central) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(central) }
+          }
+          GRADLE
+      - name: Check Android sources
+        run: |
+          bash gradlew -PstripApiKeys=true -ProbolectricRepository=https://maven-central.storage-download.googleapis.com/maven2 --console=plain --continue ${{ matrix.tasks }}
+      - name: Summarize the reports
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from collections import Counter
+          import xml.etree.ElementTree as ET
+
+          for directory in sorted(Path('app/build/test-results').glob('test*UnitTest')):
+              suites = [ET.parse(x).getroot() for x in directory.glob("TEST-*.xml")]
+              totals = {k:sum(int(s.get(k, 0)) for s in suites) for k in ('tests','failures','errors','skipped')}
+              print("TESTS", directory.name, len(suites), totals)
+              for suite in suites:
+                  for case in suite.findall('testcase'):
+                      for error in case.findall('failure')[:1]:
+                          print("FAIL", case.get('name'), error.get('message', '')[:160])
+          for path in Path('app/build/reports').rglob('*.xml'):
+              if path.name.startswith('lint-results'):
+                  issues = ET.parse(path).findall('issue')
+                  print("LINT", path.name, Counter(x.get('severity') for x in issues))
+                  for issue in issues:
+                      if issue.get('severity') in ('Fatal','Error'):
+                          print(issue.get('id'), issue.get('message')[:175], issue.find('location').attrib)
+              elif path.name.startswith('jacoco'):
+                  for metric in ET.parse(path).findall('counter'):
+                      print("COVERAGE",metric.attrib)
+              elif path.name == 'detekt.xml':
+                  problems = ET.parse(path).findall('.//error')
+                  print("DETEKT",len(problems),Counter(x.get('source') for x in problems).most_common(15))
+          PY

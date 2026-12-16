@@ -383,7 +383,7 @@ tasks.register<JacocoReport>("jacocoCoreDebugUnitTestReport") {
         "**/*\$Companion*.*",
         "**/*ComposableSingletons*.*",
     )
-    val kotlinClasses = fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/coreDebug")) {
+    val kotlinClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/coreDebug/compileCoreDebugKotlin/classes")) {
         exclude(excludes)
     }
     val javaClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/coreDebug/compileCoreDebugJavaWithJavac/classes")) {
