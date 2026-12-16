@@ -1,43 +1,50 @@
-# Phonexa / Relay — Project Documentation
+# CallPilot 1.9.0 developer guide
 
-## 1. Overview & Architecture
+The dialer runs in native Android activities and Jetpack Compose. The public name is CallPilot. Several internal files still use Relay or Phonexa for compatibility. See [first-run instructions](README.md) and [verification results](TEST_REPORT.md).
 
-Phonexa (Relay UI, `applicationId = "com.callpilot.phone"`, `compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`) is an Android dialer and telephony application combining a Jetpack Compose Relay user interface with Android `TelecomManager` / `InCallService` / `CallScreeningService` call management, ContactsProvider & Google account synchronization, vCard (`.vcf`) import/export, and an optional Shizuku-backed call recording subsystem (inherited with GPL-3.0-or-later and Apache-2.0 attributions preserved in [`LICENSE`](file:///a:/MYAPPS/AI-DIALER/LICENSE) and [`NOTICE`](file:///a:/MYAPPS/AI-DIALER/NOTICE)).
+## Screen map
 
-### Visual Identity & Scope Boundaries
-- **Strict Light Theme**: All Relay Compose screens (`RelayTheme`), Material 3 modal sheets/dialogs, and Fossify AppCompat utility screens (`ensureRelayLightThemeDefaults()`) render exclusively in a high-contrast light surface palette (`#F8FAFA` background, `#191C1D` ink, `#004349` teal primary).
-- **Phase 2 AI Features**: Conversational AI calling and live AI call screening controls are UI previews explicitly labeled `Soon` or `Phase 2` with explanatory dialogs rather than silent stubs or mock call APIs.
+Paths below are relative to [the application package](app/src/main/kotlin/com/callpilot/phone/). The Activity and view models supply Android data and callbacks. Call controls depend on Telecom state and permissions.
 
----
+| Surface | Where to start | Behavior to preserve |
+| --- | --- | --- |
+| First launch | [PhonexaSetupWizard](app/src/main/kotlin/com/callpilot/phone/ui/ai/PhonexaSetupWizard.kt) | Welcome, connect Jarvis, choose defaults and caller exceptions. Skip setup keeps the dialer accessible. |
+| Home | [RecentScreen](app/src/main/kotlin/com/callpilot/phone/ui/main/RecentScreen.kt), [DialerMainViewModel](app/src/main/kotlin/com/callpilot/phone/ui/main/DialerMainViewModel.kt) | Search and filter recent calls, open details, review Jarvis summaries when available. |
+| Contacts | [ContactsScreen](app/src/main/kotlin/com/callpilot/phone/ui/main/ContactsScreen.kt), [profile](app/src/main/kotlin/com/callpilot/phone/ui/contacts/ContactProfileScreen.kt), [editor](app/src/main/kotlin/com/callpilot/phone/ui/contacts/ContactEditorScreen.kt) | Find or edit a person, review their history and manage caller rules. |
+| Keypad | [KeypadScreen](app/src/main/kotlin/com/callpilot/phone/ui/main/KeypadScreen.kt) | T9 suggestions, digits, deletion and speed dial. |
+| Jarvis | [AssistantScreen](app/src/main/kotlin/com/callpilot/phone/ui/main/AssistantScreen.kt), [JarvisChatSheet](app/src/main/kotlin/com/callpilot/phone/ui/ai/JarvisChatSheet.kt) | Talk or chat, review schedules, request an outbound call, manage memory and change preferences. Confirm the intended recipient and instructions before initiating an AI call. |
+| Settings | [PhonexaSettingsScreen](app/src/main/kotlin/com/callpilot/phone/ui/settings/PhonexaSettingsScreen.kt) | Jarvis, Calls, Contacts, Privacy & blocking, Appearance and Advanced. Search for a setting directly. Advanced contains AI credentials and audio diagnostics. |
+| Calls | [CallActivity](app/src/main/kotlin/com/callpilot/phone/activities/CallActivity.kt), [RelayCallScreens](app/src/main/kotlin/com/callpilot/phone/ui/call/RelayCallScreens.kt) | Incoming answer and decline, Jarvis, waiting calls, active controls, route selection, keypad, recording, captions and hang-up. |
+| AI handoff | [AiCallSessionManager](app/src/main/kotlin/com/callpilot/phone/ai/AiCallSessionManager.kt), [live overlays](app/src/main/kotlin/com/callpilot/phone/ui/ai/AiCallLiveOverlays.kt) | Coordinate audio, session state, live text and handoff. Test on the target device with a consenting caller. |
 
-## 2. Build Configuration & Flavors
+## Preference behavior
 
-- **Build System**: AGP `9.3.1`, Kotlin `2.4.10`, Java 17 target bytecode, Compose BOM `2024.09.03`, Robolectric `4.16`, MockK `1.13.13`, Coroutines Test `1.8.1`, JaCoCo `0.8.12`.
-- **Product Flavors (`dimension = "scrcpy"`)**:
-  - `core` (F-Droid / FOSS without prebuilt native binary): sets `BuildConfig.SCRCPY_BUNDLED = false`; requires user-imported `scrcpy-server` JAR verified via SHA-256 before recording.
-  - `foss` and `gplay`: generate bundled `scrcpy-server` assets during build.
-- **Verified Outputs (`core` flavor)**:
-  - Debug APK: [`app/build/outputs/apk/core/debug/phonexa-42-core-debug.apk`](file:///a:/MYAPPS/AI-DIALER/app/build/outputs/apk/core/debug/phonexa-42-core-debug.apk) (`39,204,621` bytes)
-  - Unsigned R8 Release APK: [`app/build/outputs/apk/core/release/phonexa-42-core-release-unsigned.apk`](file:///a:/MYAPPS/AI-DIALER/app/build/outputs/apk/core/release/phonexa-42-core-release-unsigned.apk) (`9,482,383` bytes)
+[Voice picker](app/src/main/kotlin/com/callpilot/phone/ui/ai/GeminiVoicePickerSheet.kt) displays labels from [AiSettingsStore](app/src/main/kotlin/com/callpilot/phone/ai/AiSettingsStore.kt). [AiVaultStore](app/src/main/kotlin/com/callpilot/phone/ai/AiVaultStore.kt) updates the active persona. Keep the provider identifiers stable when changing the UI text.
 
----
+| Visible name | Stored voice | Visible name | Stored voice |
+| --- | --- | --- | --- |
+| Calm (default) | Charon | Friendly | Puck |
+| Gentle | Aoede | Bright | Kore |
+| Deep | Fenrir | Expressive | Leda |
+| Direct | Orus | Smooth | Zephyr |
 
-## 3. Package & Module Structure
+Jarvis can use a caller-specific profile or group preference. Check these overrides when the voice or language on a call differs from the default. Timed modes and scheduled calls have separate owners in [ModeScheduleManager](app/src/main/kotlin/com/callpilot/phone/ai/ModeScheduleManager.kt) and [ScheduledAiCallScheduler](app/src/main/kotlin/com/callpilot/phone/ai/ScheduledAiCallScheduler.kt).
 
-| Package / Directory | Responsibility | Key Files |
-| :--- | :--- | :--- |
-| `ui/main` & `ui/components` & `ui/theme` | Relay Compose shell: Recent history + Contacts search, T9 Keypad, Assistant hub, Light Theme tokens & reusable components | [`DialerMainViewModel.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/main/DialerMainViewModel.kt), [`RecentScreen.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/main/RecentScreen.kt), [`KeypadScreen.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/main/KeypadScreen.kt), [`AssistantScreen.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/main/AssistantScreen.kt), [`RelayComponents.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/components/RelayComponents.kt), [`RelayTheme.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/theme/RelayTheme.kt) |
-| `ui/call` | Relay Compose in-call UI for incoming, outgoing/active, held/swap/merge, call-waiting, conference, DTMF, audio endpoint sheet, and SIM selection | [`RelayCallScreens.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/ui/call/RelayCallScreens.kt) |
-| `activities` | Entry/routing (`SplashActivity`, `MainActivity`, `DialerActivity`, `DialpadActivity`, `ContactIntentActivity`), in-call host (`CallActivity`, `ConferenceActivity`), contact/history/settings screens | [`MainActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/MainActivity.kt), [`CallActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/CallActivity.kt), [`ContactDetailsActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/ContactDetailsActivity.kt), [`SettingsActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/SettingsActivity.kt), [`CallRecordingSettingsActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/CallRecordingSettingsActivity.kt), [`RecordingsActivity.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/activities/RecordingsActivity.kt) |
-| `services` & `receivers` | Telecom `InCallService`, `CallScreeningService`, floating return-to-call bubble, notification & missed-call action receivers | [`CallService.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/services/CallService.kt), [`SimpleCallScreeningService.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/services/SimpleCallScreeningService.kt), [`FloatingButtonService.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/services/FloatingButtonService.kt), [`CallActionReceiver.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/receivers/CallActionReceiver.kt), [`MissedCallActionReceiver.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/receivers/MissedCallActionReceiver.kt), [`MissedCallReceiver.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/receivers/MissedCallReceiver.kt) |
-| `helpers`, `models`, `extensions` | Call state machine, audio/notifications, T9 matcher, O(1) contact & recents caching, VCF I/O, Google account sync, MMI/USSD/secret code classification | [`CallManager.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/CallManager.kt), [`CallNotificationManager.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/CallNotificationManager.kt), [`CallAudioManager.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/CallAudioManager.kt), [`ContactsCache.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/ContactsCache.kt), [`RecentsHelper.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/RecentsHelper.kt), [`AccountUtils.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/AccountUtils.kt), [`VcfExporter.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/VcfExporter.kt), [`VcfImporter.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/helpers/VcfImporter.kt) |
-| `recorder` & `recorder/scrcpy` | Optional Shizuku `IShellService` user service, `scrcpy-server` hash verification & private staging, binary stream parser, `MediaMuxer` OGG/MP4 writer, Keystore-encrypted auth storage | [`CallRecordingManager.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/CallRecordingManager.kt), [`ShellAudioPipeline.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/ShellAudioPipeline.kt), [`ShizukuAuthKeyStore.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/ShizukuAuthKeyStore.kt), [`ScrcpyClient.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/scrcpy/ScrcpyClient.kt), [`ScrcpyAudioMuxer.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/scrcpy/ScrcpyAudioMuxer.kt), [`ServerExtractor.kt`](file:///a:/MYAPPS/AI-DIALER/app/src/main/kotlin/com/callpilot/phone/recorder/scrcpy/ServerExtractor.kt) |
+## Build and release
 
----
+[Gradle configuration](app/build.gradle.kts) uses Android SDK 36, minimum API 26, JVM target 17. CI runs with JDK 21. Release builds enable R8 and resource shrinking. The Core flavor leaves out scrcpy-server. Its [importer](app/src/main/kotlin/com/callpilot/phone/helpers/ScrcpyServerImporter.kt) checks the expected server. Foss and Gplay download and verify the pinned asset at build time. See [versions](gradle/libs.versions.toml), [license](LICENSE) and [notices](NOTICE).
 
-## 4. Core End-to-End Execution Flows
+1. Increment version code and name in [gradle.properties](gradle.properties). Run the [test commands](TEST_REPORT.md) against the intended commit.
+2. For a local signed build, provide `SIGNING_STORE_FILE` as an absolute path and load `SIGNING_KEY_ALIAS`, `SIGNING_STORE_PASSWORD` and `SIGNING_KEY_PASSWORD` through your private environment. Check for an existing local keystore properties file first, as it takes precedence. Keep the release key and passwords outside the repository and logs.
+3. Run `bash gradlew -PstripApiKeys=true :app:assembleCoreRelease`. Find the result under `app/build/outputs/apk/core/release/`. Check the certificate with `apksigner verify --verbose --print-certs` and verify the package with `aapt dump badging`. Keep the same signing identity for updates.
+4. Build 43 used a separate [unsigned build](.github/workflows/android-release.yml) and offline signing. The [verification job](.github/workflows/verify-apk.yml) reconstructs this exact APK from the unsigned artifact and its public signature. Both file digests and the certificate must match. The signature cannot be reused for changed bytes. The Actions artifact has limited retention. Keep the published APK for comparison.
 
-1. **Outgoing Call**: `MainActivity` / `DialerActivity` -> `startCallIntent` -> emergency bypass (`isEmergencyPhoneNumber` -> `TelecomManager.placeCall` / `ACTION_DIAL`) OR default-dialer/SIM selection (`SelectSIMDialog`) -> `SpecialCodeDispatcher.dispatch` (`*#*#...#*#*`, MMI, USSD) -> Telecom `placeCall` -> `CallService.onCallAdded` -> `CallManager.onCallAdded` -> `CallActivity` (`RelayCallRootScreen`) & `CallNotificationManager`.
-2. **Incoming & Call-Waiting**: Telecom `SimpleCallScreeningService` (emergency allowlist + blocklist check off main thread) -> `CallService.onCallAdded` -> `RingtoneVolumeHelper.handleCallStateChanged` -> `CallNotificationManager.setupNotification` (unique `callKey`, separated `OPEN_APP_CODE`/`ACCEPT_CALL_CODE`, direct Activity answer intent) -> `CallActivity` (swipe track or accessible Decline/Answer buttons when `disableSwipeToAnswer` is enabled).
-3. **Contacts & Recents Sync**: `ContactsCache` deduplicates merged raw contacts by account priority (`Google > writable sync > local > SIM > read-only`), maintains O(1) canonical index & authoritative `DISPLAY_NAME_PRIMARY`/`ALTERNATIVE`, listens via debounced `ContentObserver`, and pairs with `RecentsHelper` (`_ID > prevId` incremental watcher in `CallLogWatcher`) + `FrequentContactsRanker` top-3 shortcuts.
-4. **Call Recording (Optional, Android 10+)**: User accepts notice and configures Shizuku auth key (AES-GCM encrypted via Android Keystore) -> `ServerExtractor` verifies `scrcpy-server` SHA-256 -> `ShellAudioPipeline` copies & re-hashes into shell-owned `0600` temp file in `/data/local/tmp/`, validates `LocalSocket.peerCredentials.uid`, streams over pipe -> `ScrcpyClient` -> `ScrcpyAudioMuxer` writes `.ogg` into app-private `filesDir/recordings` with sanitized path & metadata.
+Public signing certificate SHA-256 for build 43
+
+```text
+e18e5444ac6f2270c09ac1246b9cf8a9fe1588851d29530b00c6bf4a2c1fc39e
+```
+
+## Earlier engineering records
+
+The [previous guide](https://github.com/techyhafiz/callpilot/blob/153fbee596059f54e8ad5762cfeda00e9ca223e7/PROJECT_DOCUMENTATION.md) describes an older UI. Historical audit and compliance documents describe their original review scope. Use the current test report for evidence about this build.

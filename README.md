@@ -10,36 +10,24 @@
 
 ---
 
-## About CallPilot
+[Download CallPilot 1.9.0 Core](https://github.com/techyhafiz/callpilot/releases/download/v1.9.0/CallPilot-1.9.0-core-release.apk) · [Release notes](https://github.com/techyhafiz/callpilot/releases/tag/v1.9.0) · [Test results](TEST_REPORT.md)
 
-**CallPilot** is a clean, light-themed Android phone dialer and AI call assistant powered by Gemini Live &amp; local Android telephony.
+CallPilot combines an Android dialer with an optional voice assistant. Browse recent calls on **Home**, manage people in **Contacts**, use T9 on **Keypad**, or open **Jarvis** to talk, chat and choose how calls are handled.
 
-### Key Capabilities
+## Install and set up
 
-- **AI Call Screening &amp; Handling**: Answers, screens, and handles incoming callers using **Jarvis** (and custom caller personas/groups) with real-time transcripts, handoff alerts, and call summaries.
-- **Self Call &amp; Jarvis Command Center**: Speak or chat directly with Jarvis to check missed calls, schedule modes (`Busy`, `Driving`, `Exam`, `Meeting`, `Sleep` with timed auto-revert), draft messages, and manage call rules.
-- **Voice Audition &amp; Persona Studio**: Pick from 8 Gemini Live voices (`Charon` default) with sample dialog previews, custom personas, and per-contact or caller-group etiquette rules.
-- **Call Bridge (Guided Auto-Setup)**: Seamless 1-time guided wireless debugging bridge setup for SIM call audio injection and capture.
-- **Full Dialer &amp; Spam Protection**: Fast T9 keypad, recent call log with search &amp; filters, speed dial, contacts management, call recording, and unknown/140-telemarketer blocking.
+1. Install the signed Core APK on Android 8.0 or later. The 1.8.1 GitHub debug build uses `com.callpilot.phone.debug`. The release uses `com.callpilot.phone` and installs alongside it. Keep the old app until you’ve checked your data. App settings, private notes, keys and recordings do not automatically transfer between packages.
+2. Select the release as the default phone app when prompted if you want it to manage calls. Grant contacts and call permissions for the features you use. You can skip Jarvis setup.
+3. For AI features, open **Jarvis → Connect Jarvis** or **Settings → Advanced → AI services and call audio**. Supply your own Gemini key. Groq is optional. AI services can receive audio and text. Use test data first.
+4. Tap **Jarvis → Voice** to choose a voice. **Personality**, **Language** and **Answering mode** are nearby. A caller or group rule may override the default.
+5. For live SIM audio, follow the call bridge setup and test it on your phone. Support depends on the device and permissions. Core omits the scrcpy server. Recording setup can import the matching server. Obtain consent before recording or sharing call audio.
 
----
+## Build and verify
 
-## Setup &amp; API Keys
+Use JDK 21, Android SDK 36 and the Gradle wrapper. The Android bytecode target is Java 17.
 
-No API keys are bundled in this repository or release APK. After installing:
-
-1. Open **CallPilot** -> **Jarvis / Settings** -> **AI Setup &amp; Persona**.
-2. Add your own **Gemini API key** (and optional **Groq API key** for Whisper rescue STT).
-3. Run **Auto-Setup Call Bridge (Guided)** to enable live SIM call audio.
-
----
-
-## Building From Source
-
-```bash
-# Standard debug build (reads optional local.properties keys if present)
-./gradlew :app:assembleCoreDebug
-
-# Keyless APK build (strips all API keys from BuildConfig)
-./gradlew :app:assembleCoreDebug -PstripApiKeys=true
+```sh
+bash gradlew -PstripApiKeys=true :app:testCoreDebugUnitTest :app:assembleCoreRelease
 ```
+
+Without private signing credentials the local release output is unsigned. The debug build has its own package ID. See the [project guide](PROJECT_DOCUMENTATION.md) for build variants and signing, the [interaction checklist](INTERACTION_TEST_MATRIX.md) for device tests and the [changelog](CHANGELOG.md) for changes.

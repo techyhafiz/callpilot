@@ -1,57 +1,68 @@
-# Phonexa — Automated Test & Verification Report
+# CallPilot 1.9.0 (43) verification report
 
-## 1. Execution Summary
+[Application source](https://github.com/techyhafiz/callpilot/commit/7865729de059b2314a0f1b9e8b0e20f7ce0c04be) · [Core build](https://github.com/techyhafiz/callpilot/actions/runs/49813784288/attempts/2) · [Build and test matrix](https://github.com/techyhafiz/callpilot/actions/runs/49877044018) · [Test index](FUNCTION_TEST_MATRIX.md)
 
-All programmatic verification gates executed against the `core` build flavor cleanly with **exit code 0** (`BUILD SUCCESSFUL`):
+## Results
 
-| Verification Gate | Command / Task | Outcome | Observed Metrics |
-| :--- | :--- | :--- | :--- |
-| Unit, Robolectric & Compose UI Tests | `./gradlew.bat :app:testCoreDebugUnitTest` | **PASS** | **21 test classes, 125 tests, 0 failures, 0 errors, 0 skipped** |
-| Android Lint Static Analysis | `./gradlew.bat :app:lintCoreDebug` | **PASS** | **0 errors**, 616 warnings, 2 hints (95 filtered by `lint-baseline.xml`; 57 baseline entries resolved) |
-| Debug APK Assembly | `./gradlew.bat :app:assembleCoreDebug` | **PASS** | `app/build/outputs/apk/core/debug/phonexa-42-core-debug.apk` (`39,204,621` bytes) |
-| Release APK + R8 Shrinking | `./gradlew.bat :app:assembleCoreRelease` | **PASS** | `app/build/outputs/apk/core/release/phonexa-42-core-release-unsigned.apk` (`9,482,383` bytes) |
-| JaCoCo Report Task | `./gradlew.bat :app:jacocoCoreDebugUnitTestReport` | **PASS** (with AGP 9 path note) | Execution trace `testCoreDebugUnitTest.exec` generated; XML reported `0/226` instructions across 4 Java classes because `app/build.gradle.kts` `classDirectories` points to legacy `tmp/kotlin-classes/coreDebug` instead of AGP 9's `intermediates/built_in_kotlinc/coreDebug/compileCoreDebugKotlin/classes`. |
+| Configuration | JVM, Robolectric and Compose | Failed / errors / skipped | Release assembly |
+| --- | --- | --- | --- |
+| [Core](https://github.com/techyhafiz/callpilot/actions/runs/49877044018/job/153702325436) | 246 passed across 28 suites | 0 / 0 / 0 | Passed |
+| [Foss](https://github.com/techyhafiz/callpilot/actions/runs/49877044018/job/153702326093) | 246 passed across 28 suites | 0 / 0 / 0 | Passed |
+| [Gplay](https://github.com/techyhafiz/callpilot/actions/runs/49877044018/job/153702326131) | 246 passed across 28 suites | 0 / 0 / 0 | Passed |
 
----
+These are 246 distinct test methods run three times, totaling 738 executions. Only the Core APK was signed for distribution. The three builds share application and test sources. The expanded verification commit adjusts JaCoCo reporting paths and CI configuration. The release source itself also passed the Core suite.
 
-## 2. Test Suite Breakdown (`testCoreDebugUnitTest` XML Results)
+The initial matrix requested unavailable release unit-test tasks. The corrected matrix runs the debug unit suites and assembles all release variants. There are no device instrumentation tests under `app/src/androidTest`. The separate installed-package test is described below.
 
-| Test Suite | Framework / Runner | Tests | Failures | Errors | Skipped | Time (s) |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `com.callpilot.phone.extensions.CallExtensionsAndAudioTest` | Robolectric SDK 34 + MockK | 3 | 0 | 0 | 0 | 15.846 |
-| `com.callpilot.phone.extensions.ContactExtAndCanonicalPhoneTest` | JUnit 4 | 5 | 0 | 0 | 0 | 0.015 |
-| `com.callpilot.phone.helpers.AccountUtilsTest` | JUnit 4 | 12 | 0 | 0 | 0 | 0.012 |
-| `com.callpilot.phone.helpers.CallManagerTest` | Robolectric SDK 34 + MockK | 4 | 0 | 0 | 0 | 4.090 |
-| `com.callpilot.phone.helpers.CallNotificationManagerTest` | Robolectric SDK 34 + MockK | 3 | 0 | 0 | 0 | 1.234 |
-| `com.callpilot.phone.helpers.ConfigAndSecurityTest` | Robolectric SDK 34 | 4 | 0 | 0 | 0 | 0.642 |
-| `com.callpilot.phone.helpers.ContactsCacheIndexTest` | JUnit 4 | 3 | 0 | 0 | 0 | 0.027 |
-| `com.callpilot.phone.helpers.FrequentContactsRankerTest` | JUnit 4 | 18 | 0 | 0 | 0 | 0.075 |
-| `com.callpilot.phone.helpers.FrequentContactsShortcutHelperTest` | Robolectric SDK 34 | 18 | 0 | 0 | 0 | 3.602 |
-| `com.callpilot.phone.helpers.RecentsGroupingTest` | Robolectric SDK 34 | 8 | 0 | 0 | 0 | 1.146 |
-| `com.callpilot.phone.helpers.SpecialCodeDispatcherTest` | Robolectric SDK 34 | 4 | 0 | 0 | 0 | 0.198 |
-| `com.callpilot.phone.helpers.T9MatcherTest` | JUnit 4 | 6 | 0 | 0 | 0 | 0.013 |
-| `com.callpilot.phone.helpers.VcfExportImportTest` | Robolectric SDK 34 | 3 | 0 | 0 | 0 | 0.542 |
-| `com.callpilot.phone.models.AudioRouteMappingTest` | JUnit 4 | 2 | 0 | 0 | 0 | 0.007 |
-| `com.callpilot.phone.models.CallScreenViewModelTest` | Robolectric SDK 34 + MockK | 1 | 0 | 0 | 0 | 0.209 |
-| `com.callpilot.phone.receivers.CallReceiversAndScreeningTest` | Robolectric SDK 34 + MockK | 2 | 0 | 0 | 0 | 0.178 |
-| `com.callpilot.phone.recorder.RecordingPathsAndShizukuTest` | Robolectric SDK 34 + Coroutines Test | 5 | 0 | 0 | 0 | 0.631 |
-| `com.callpilot.phone.recorder.scrcpy.ScrcpyProtocolAndConfigTest` | Robolectric SDK 34 | 5 | 0 | 0 | 0 | 0.269 |
-| `com.callpilot.phone.recorder.scrcpy.ServerExtractorTest` | Robolectric SDK 34 | 11 | 0 | 0 | 0 | 0.666 |
-| `com.callpilot.phone.ui.main.DialerMainViewModelTest` | Robolectric SDK 34 + Coroutines Test | 4 | 0 | 0 | 0 | 0.290 |
-| `com.callpilot.phone.ui.RelayComposeUiTest` | Compose `ui-test-junit4` + Robolectric SDK 34 (`w412dp-h915dp`) | 4 | 0 | 0 | 0 | 6.733 |
-| **Total** | **21 Suites** | **125** | **0** | **0** | **0** | — |
+## Signed APK
 
----
+- File `CallPilot-1.9.0-core-release.apk`, 57,186,425 bytes. Application ID `com.callpilot.phone`, version 1.9.0, code 43. Release is non-debuggable.
+- SHA-256 `6d598b233b8852a012470019d2930ce92d78b69f2b27e906a60a4c8f2361c590`
+- Certificate SHA-256 `e18e5444ac6f2270c09ac1246b9cf8a9fe1588851d29530b00c6bf4a2c1fc39e`
+- The encrypted key backup was reopened for signing and independently restored with JDK 21 keytool. The Actions artifact matched the locally signed APK byte for byte. Android build-tools verified one RSA-4096 signer under APK Signature Scheme v2 and rejected a one-byte modification. Package alignment passed. The first verification script expected a different signer label. The corrected parser checks the full fingerprint and signer count.
+- The 1,711 ZIP entries passed CRC validation. The signed and unsigned payloads match. All four ARM64 shared libraries are uncompressed with 16 KB ZIP and ELF load alignment. This structural check does not exercise native code on a physical 16 KB device.
 
-## 3. Programmatic Verification vs. Hardware / Carrier / Shizuku Verification
+## Installed Android 16 test
 
-All testing in this audit adhered strictly to the no-personal-device constraint (`adb` was never executed against any hardware phone). The table below distinguishes what is verified programmatically vs. what requires physical hardware/modem/Shizuku runtimes:
+[The signed release passed on an Android 16 emulator](https://github.com/techyhafiz/callpilot/actions/runs/49880589254). The x86_64 image advertised arm64-v8a support. The [test script](.github/scripts/smoke_android.py) installed no personal data and used no live API key.
 
-| Capability Area | Programmatic Verification Performed (JVM / Robolectric / Compose UI) | Requires Physical Device / Carrier / Shizuku Runtime |
-| :--- | :--- | :--- |
-| Telecom Call State Machine (`CallManager`, `CallScreenViewModel`, `CallActionReceiver`) | Mocked `android.telecom.Call` / `Call.Details` / `InCallService` callbacks across ringing, active, call-waiting, held, conference, `acceptCallByKey`, `rejectWithMessage`, mute/speaker routing, and key-validated broadcast actions. | Actual AOSP `TelecomManager` binding, GSM/IMS modem hold/swap/conference transitions, Bluetooth SCO/LE Audio hardware switching, and live emergency routing (`112`/`911`). |
-| Call Notifications & Intents | Robolectric `ShadowNotificationManager` + `PendingIntent` inspection verifying distinct request codes, full-screen intent dedup behavior, localized mute/speaker action buttons, and cancellation. | OEM lock-screen wake/dismissal behavior, Android 14+ `USE_FULL_SCREEN_INTENT` runtime toggle UI, and heads-up HUN rendering. |
-| Audio Helpers (`RingtoneVolumeHelper`, `ToneGeneratorHelper`, `CallAudioManager`) | Robolectric `AudioManager` stream volume boost/restore across `NORMAL` vs `SILENT` modes and lifecycle release idempotency. | Native `ToneGenerator` DSP audio output, earpiece/speaker hardware transducers, and Do Not Disturb OEM policy exceptions. |
-| Dialer ViewModel, Compose UI & Light Theme | `DialerMainViewModelTest` (`SavedStateHandle`, char filtering, state updates) and `RelayComposeUiTest` (dialpad taps, T9 suggestions, filter chips, bottom-sheet block confirmation, incoming tap buttons, active call controls). | Soft IME keyboard geometry on diverse physical aspect ratios, TalkBack runtime speech output, and multi-window insets. |
-| Contacts, Account Sync & vCard I/O | `AccountUtilsTest`, `ContactsCacheIndexTest`, `ContactExtAndCanonicalPhoneTest`, `RecentsGroupingTest`, `VcfExportImportTest` (`ez-vcard` round-trip, structured addresses, corrupt input recovery). | Live Google Contacts (`com.google`) sync adapter upload, OEM third-party WhatsApp/Telegram read-only account aggregation, and Android 16 system cloud-default restriction dialog. |
-| Shizuku & `scrcpy` Call Recorder | `ServerExtractorTest` (SHA-256 verification, temp cleanup), `ScrcpyProtocolAndConfigTest` (binary frame header/EOF/error decoding, `ScrcpyAudioMuxer` uninitialized guard), `RecordingPathsAndShizukuTest` (path-traversal sanitization, state/error flow), `ConfigAndSecurityTest` (Keystore AES-GCM wrapper round-trip). | Live Shizuku daemon binder (`UID 2000`), `app_process` launching real `scrcpy-server` JAR, `VOICE_CALL` audio HAL capture, and hardware `MediaCodec`/`MediaMuxer` OGG muxing. |
+1. Installed and launched the release. Confirmed the welcome page, skipped setup and found Home.
+2. Opened Contacts without access to the address book, verified the permission prompt in the app, typed a test query and read it back.
+3. Opened Keypad and checked Speed dial. Opened Jarvis, found Talk to Jarvis and selected Friendly from the voice list.
+4. Opened Settings, checked Privacy & blocking, Appearance and Advanced. Force-stopped the app, relaunched, opened Jarvis and confirmed Friendly persisted. The crash buffer showed no CallPilot process crash.
+
+The emulator setup needed an explicit shared AVD path. The Contacts check targets the editable control because the placeholder was absent from the hierarchy.
+
+## Static analysis and coverage
+
+- [Android Lint](https://github.com/techyhafiz/callpilot/actions/runs/49877044018/job/153702326514) passed for Core Debug and Core Release with the repository’s existing baseline. Each XML report contains zero errors, 707 warnings and three hint entries. The baseline was unchanged.
+- **[Strict Detekt](https://github.com/techyhafiz/callpilot/actions/runs/49876442383/job/153700218715) failed.** The [comparison job](https://github.com/techyhafiz/callpilot/actions/runs/49877044156) counted 2,434 findings in [the previous source](https://github.com/techyhafiz/callpilot/commit/153fbee596059f54e8ad5762cfeda00e9ca223e7) and 2,571 in this revision, a net increase of 137. The largest increases were wildcard imports (+68), line length (+32) and numeric literals (+15). The comparison job records both reports and does not clear the failure.
+- Core Debug JaCoCo measured 41.7% of lines (16,274 of 39,062), 28.6% of branches (9,428 of 32,962) and 44.3% of instructions (159,008 of 359,143) with the [configured exclusions](app/build.gradle.kts). These metrics exclude the separate emulator run.
+
+## Reproduce the checks
+
+Use JDK 21 and Android SDK 36. The [workflow](.github/workflows/android-checks.yml) also configures a Maven Central fallback for CI. Run from the repository root.
+
+```sh
+bash gradlew -PstripApiKeys=true :app:jacocoCoreDebugUnitTestReport :app:assembleCoreRelease
+bash gradlew -PstripApiKeys=true :app:testFossDebugUnitTest :app:assembleFossRelease
+bash gradlew -PstripApiKeys=true :app:testGplayDebugUnitTest :app:assembleGplayRelease
+bash gradlew -PstripApiKeys=true :app:lintCoreDebug :app:lintCoreRelease
+bash gradlew -PstripApiKeys=true :app:detekt
+```
+
+Inspect `app/build/test-results` and `app/build/reports`. For the published artifact, put Android SDK build-tools on your path and run the following in the download directory.
+
+```sh
+apk=CallPilot-1.9.0-core-release.apk
+echo "6d598b233b8852a012470019d2930ce92d78b69f2b27e906a60a4c8f2361c590  $apk" | sha256sum -c -
+apksigner verify --verbose --print-certs "$apk"
+zipalign -c 4 "$apk"
+aapt dump badging "$apk"
+```
+
+## Open device checks
+
+No real SIM calls, carrier routing, Bluetooth hardware, paid API requests or personal contacts were used. Physical audio capture, handoff quality, provider credentials, recording, lock-screen behavior, accessibility and OEM background restrictions remain unverified. Use the [interaction checklist](INTERACTION_TEST_MATRIX.md) before relying on the dialer for daily calls.
+
+[Previous audit report](https://github.com/techyhafiz/callpilot/blob/153fbee596059f54e8ad5762cfeda00e9ca223e7/TEST_REPORT.md)

@@ -1,0 +1,5 @@
+{
+  "verification": 49880589254,
+  "checks": 49877044018,
+  "notes": "The native Android update brings Home, Contacts, Keypad and Jarvis together with direct voice selection, simpler settings and redesigned incoming and ongoing calls.\n\n**Installing from 1.8.1**\n\nThe previous GitHub APK used the debug package. This signed Core release installs alongside it. Keep your old app until you have checked your settings and recordings. Select the release as the default phone app to handle calls.\n\nBring your own Gemini key for Jarvis. Core omits the scrcpy server. Use the import option in recording setup if needed.\n\n**Verification**\n\n246 tests passed on each of the Core, Foss and Gplay variants. Android Lint passed with warnings. Strict Detekt still fails. Physical SIM calls, headset routing, provider audio and recording need device testing."
+}

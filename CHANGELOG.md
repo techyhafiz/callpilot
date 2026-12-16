@@ -1,8 +1,15 @@
-# Phonexa Changelog
+# CallPilot changelog
 
-All notable changes produced during the engineering audit, remediation, testing, and compliance hardening effort are documented below with their corresponding commit references on branch `main`.
+## 1.9.0 (43)
 
----
+- Updated the native Compose dialer, call history, contact profiles and editor, keypad, speed dial and first-run setup.
+- Brought voice, personality, language, answering modes and schedules into Jarvis. The voice picker shows plain-language names and offers optional samples.
+- Grouped settings into six sections and added direct search results for frequent actions.
+- Reworked incoming, ongoing and waiting calls, including handoff to Jarvis, audio routing, keypad, captions and recording controls.
+- Prepared a signed Core release with no bundled API keys. The previous debug package remains separate.
+- Added build checks across all three flavors and automated Android package verification. See [test results and limits](TEST_REPORT.md).
+
+## Earlier Phonexa audit history
 
 ## [Audit Phase 4–6] Tests & Engineering Documentation (`e7f33db` + docs)
 ### Added

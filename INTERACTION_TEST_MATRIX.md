@@ -1,52 +1,33 @@
-# Interaction & Screen Flow Test Matrix
+# CallPilot 1.9.0 interaction checks
 
-Traces key user interactions across screens: **UI Control -> Event Handler -> Logic / Android API -> State / Feedback -> Verification Coverage**.
+These checks refer to the signed Core build. [Test results](TEST_REPORT.md) distinguish the installed APK from JVM and Robolectric checks. Test doubles can verify callbacks without placing a real call. The [test index](FUNCTION_TEST_MATRIX.md) links each suite.
 
-## 1. Main Shell & Keypad (`MainActivity`, `KeypadScreen`, `DialerMainViewModel`)
+## Automated behavior
 
-| Interaction | Handler -> Logic -> Platform API | Expected State & UI Feedback | Automated Test / Justification |
-| :--- | :--- | :--- | :--- |
-| Tap dial digits `0`–`9`, `*`, `#` | `onDigitPress` -> `appendDialChar` + `ToneGeneratorHelper.playShortTone` -> `updateDialedNumberFast` | Formatted number updates end-scrolled; bounded short DTMF tone | `RelayComposeUiTest.keypadScreenRendersKeysTriggersDigitsBackspaceSuggestionAndCall`, `DialerMainViewModelTest` |
-| Long-press `0` / `1` | `onDigitLongPress` -> `+` / Voicemail shortcut (`VoiceMail` Telecom) | Appends `+` or launches voicemail call if configured | `KeypadScreen.kt` (Voicemail icon rendered; live voicemail carrier dial requires hardware/SIM) |
-| Tap / Long-press Backspace | `onBackspaceClick` -> `deleteLastDialChar`; `onBackspaceLongClick` -> `clearDialedNumber` | Removes 1 char (48dp target) or clears readout | `RelayComposeUiTest.keypadScreenRendersKeys...`, `DialerMainViewModelTest` |
-| Paste into number display | `onPasteNumber` -> `setDialedNumber` | Keeps digits and `+#*,;`, caps at 24 chars | `DialerMainViewModelTest.dialpadMutationsFilterCharactersPreservePauseWaitAndCapAt32` |
-| Tap T9 Suggestion Row | `onCallSuggestion` / `onSelectSuggestion` | Calls suggested number or fills dial display without moving keypad | `RelayComposeUiTest.keypadScreenRendersKeys...` |
-| Tap `Call` / Long-press `Call` | `onCallClick` (`startCallIntent`) / `onCallLongClick` (`forceSimSelector = true`) | Places call or opens SIM selector; dial clears only once call starts | `RelayComposeUiTest.keypadScreenRendersKeys...`, `CallExtensionsAndAudioTest` |
-| Tap `Ask AI • Soon` | Opens `AskAiToCallSheetContent` | Shows explicit `Soon` preview prompt sheet without mock dialing | `RelayComposeUiTest.keypadScreenRendersKeys...` (`"Ask AI • Soon"` asserted) |
+| Flow | Action and expected result | Test owner |
+| --- | --- | --- |
+| Setup | Choose personas, groups and contact assignments during setup. | RelayComposeUiTest |
+| Home | Filter recents, open a transcript, recover from an empty search and confirm before blocking. | RelayComposeUiTest, RecentsGroupingTest |
+| Contacts | Reveal optional editor fields, choose a caller rule and restore group defaults. | ContactEditorScreenTest, RelayComposeUiTest, PersonaAndEtiquetteTest |
+| Keypad | Enter digits, backspace, choose a T9 suggestion and clear one speed dial slot. | T9MatcherTest, RelayComposeUiTest |
+| Jarvis | Open Talk, Chat, Memory and schedules. Require instructions and explicit confirmation for an AI call. Editing the number clears a stale contact selection. | RelayComposeUiTest, JarvisChatAndTrainingUiTest |
+| Voice | Open samples, select a voice, reload persona preferences and check the voice used in the live session configuration. | RelayComposeUiTest, GeminiLiveSetupTest |
+| Settings | Open the six categories, toggle 140 blocking and change home cards. | RelayComposeUiTest |
+| Incoming and ongoing | Route answer and decline taps, exercise ongoing controls, cancel auto-answer and accept or decline urgent handoff. | RelayComposeUiTest, CallManagerTest, CallScreenViewModelTest |
+| Waiting and routing | Simulate a second call and route changes. Check action keys against the targeted call. | CallManagerTest, CallReceiversAndScreeningTest, AudioRouteMappingTest |
+| Recording | Validate filenames, error states, server hashes, temporary file cleanup and protocol parsing. | RecordingPathsAndShizukuTest, ServerExtractorTest, ScrcpyProtocolAndConfigTest |
 
-## 2. Recent & Contacts (`RecentScreen`, `DialerMainViewModel`)
+## Physical device acceptance
 
-| Interaction | Handler -> Logic -> Platform API | Expected State & UI Feedback | Automated Test / Justification |
-| :--- | :--- | :--- | :--- |
-| Type search query / IME Search | `RelaySearchBar` -> `updateSearchQuery` -> background T9 & name filter | Debounced background filtering across contacts & recents; clear button clears text | `DialerMainViewModelTest.tabsFiltersAssistantAndScreeningSettingsPersistCleanly` |
-| Tap filter chip (`All`, `AI handled`, `Missed`, `Outgoing`, `Incoming`, `Contacts`) | `onSelectFilter` -> `selectFilter` -> `SavedStateHandle` + filter recompute | Resets list scroll to top; `AI handled` displays `"Soon"` badge; permission/filter-aware empty states | `RelayComposeUiTest.recentScreenFiltersAndRequiresBlockConfirmationBeforeCallback`, `DialerMainViewModelTest` |
-| Tap call log row -> Action sheet | Opens `CallLogActionSheet` (`ModalBottomSheet`) | Shows Call, SIM picker (multi-SIM), Message, Full history, View/edit or Save contact, Copy, Block, Delete | `RelayComposeUiTest.recentScreenFilters...` |
-| Tap `Block number` inside sheet | Sets `pendingBlockNumber` -> `AlertDialog` `"Block number"` -> Confirm `"Block"` -> `onBlockNumber` | Requires explicit confirmation before calling `addBlockedNumber`; Reloads call log | `RelayComposeUiTest.recentScreenFiltersAndRequiresBlockConfirmationBeforeCallback` |
-| Tap `Grant permission` / `Set default dialer` | `RoleManager` (`ROLE_DIALER`) / runtime permission launcher | Updates banner visibility in `refreshEnvironment` | `DialerMainViewModelTest` (`RoleManager` system consent sheet requires device/emulator UI) |
+All items below are pending. Use test contacts and consenting participants. Record the build hash, phone model, OS, SIM arrangement, steps and observed result. Avoid personal phone numbers, transcripts, keys and audio in public reports.
 
-## 3. Assistant Screen (`AssistantScreen`, `DialerMainViewModel`)
+- [ ] On a Realme P1 running Android 16, install alongside the debug app. Confirm the release becomes the default phone app and that revoking permissions offers a recovery path.
+- [ ] Check small and large text, TalkBack focus, cutouts, gesture navigation, keyboard overlap and landscape. Confirm End call stays reachable.
+- [ ] Import a small test VCF. Edit a contact, change its caller rule, relaunch and verify the intended account and number.
+- [ ] Place a normal call to a consenting tester. Check the SIM picker, DTMF, mute, speaker, wired and Bluetooth routes, hold, resume and end. Check a second incoming call and conference controls where supported.
+- [ ] With the screen locked, verify incoming answer, decline, notification actions, interruption and return to an active call.
+- [ ] With test credentials, verify voice preview, chat, microphone permission denial and recovery. Test real audio in both directions before enabling automated answering.
+- [ ] Check a timed mode, an exception contact, scheduled cancellation, a restart and an urgent Jarvis handoff. Confirm no call occurs after cancellation.
+- [ ] With permission, check recording setup, playback and deletion. Reboot, then recheck the bridge and recording status. Test loss of connectivity and a disconnect during handoff.
 
-| Interaction | Handler -> Logic -> Platform API | Expected State & UI Feedback | Automated Test / Justification |
-| :--- | :--- | :--- | :--- |
-| Select assistant mode (`Busy`..`Off`) | `onSelectMode` -> `setAssistantMode` -> `Config.assistantModeName` | Radio semantics update; persists selected mode | `RelayComposeUiTest.assistantScreenUpdatesModeAndGuardSwitches` |
-| Toggle `Block unknown` / `Block hidden` | `onToggleBlockUnknown` / `onToggleBlockHidden` -> `MainActivity` screening role check -> `baseConfig` | Toggles screening config; requests `ROLE_CALL_SCREENING` if missing on Android 10+ | `RelayComposeUiTest.assistantScreenUpdatesModeAndGuardSwitches`, `DialerMainViewModelTest` |
-| Tap `AI screen • Soon` / preview cards | Opens `RelayUnderDevelopmentDialog` / preview bottom sheet | Communicates Phase 2 status without fake enforcement | Verified via inspected compose tree (`AssistantScreen.kt`) |
-
-## 4. In-Call Experience (`CallActivity`, `RelayCallRootScreen`, `CallNotificationManager`)
-
-| Interaction | Handler -> Logic -> Platform API | Expected State & UI Feedback | Automated Test / Justification |
-| :--- | :--- | :--- | :--- |
-| Incoming Call: Answer / Decline (`disableSwipeToAnswer = true` or slider) | `onAcceptCall` / `onDeclineCall` -> `CallManager.acceptCallByKey` / `rejectRingingCall` | Displays explicit Answer/Decline buttons when swipe disabled; accepts `STATE_AUDIO_ONLY` or declines with `REJECT_REASON_DECLINED` | `RelayComposeUiTest.callRootScreenHandlesIncomingTapButtonsAndOngoingControls`, `CallManagerTest` |
-| Ongoing Call: Mute / Unmute, Hold, End Call | `onToggleMute` / `onToggleHold` / `onEndCall` -> `InCallService.setMuted` / `Call.hold` / `Call.disconnect` | Immediate icon/label sync (`Mute`/`Unmute`), hold banner, auto-dismiss sheets on end | `RelayComposeUiTest.callRootScreen...`, `CallManagerTest`, `CallScreenViewModelTest` |
-| Audio Route Sheet / Speaker Toggle | `onToggleSpeakerOrOpenAudio` -> `CallManager.selectAudioEndpoint` / `toggleSpeaker` | Uses `CallEndpoint` on API 34+, `CallAudioState` on API <34 | `CallManagerTest.audioRoutingMuteAndPhoneAccountSelection` (physical BT/headset requires hardware) |
-| Call Waiting: Hold & Answer / Decline / Swap / Merge | `CallManager` + `CallScreenViewModel.secondCallEvent` + `CallAudioManager` | Priorities ringing notification; plays call-waiting burst; swap unholds held call; merge invokes `conference()` | `CallManagerTest`, `CallNotificationManagerTest`, `CallScreenViewModelTest` |
-| Notification Tap / Accept / Decline / Mute / End | `PendingIntent` -> `CallActivity` or `CallActionReceiver` | Tapping notification opens `CallActivity` without auto-answering (`OPEN_APP_CODE = 100`); key-checked Decline/End | `CallNotificationManagerTest`, `CallReceiversAndScreeningTest` |
-
-## 5. Contacts, VCF, Settings & Call Recording
-
-| Interaction | Handler -> Logic -> API | Verification |
-| :--- | :--- | :--- |
-| Edit / Create / Migrate Local Contact to Google | `ContactDetailsActivity` validates non-empty fields, preserves `TYPE_CUSTOM` labels, downscales photo `<=200KB`, clones non-managed `Data` rows on migration, calls `AccountUtils.requestContactsSync` | `AccountUtilsTest`, `ContactExtAndCanonicalPhoneTest`; full `ContactsProvider` writes hardware/emulator |
-| Export / Import `.vcf` Contacts | `ExportContactsDialog` / `ImportContactsDialog` -> `VcfExporter` / `VcfImporter` (addresses, events, notes, emails, sampled photos) | `VcfExportImportTest` (`ez-vcard` round-trip + error recovery) |
-| Blocked Numbers & Speed Dial (`ManageBlockedNumbersActivity`, `ManageSpeedDialActivity`) | Validates dialable number & deduplicates blocklist; tracks per-switch screening role reset; uses `SpeedDial.id` stable selection key | Verified by code audit (`SpeedDial` tested in `ConfigAndSecurityTest`) |
-| Call Recording Setup & Playback (`CallRecordingSettingsActivity`, `RecordingsActivity`) | Validates Android >= 10, Keystore AES-GCM auth key, SHA-256 `scrcpy-server` import; async playback with `AudioFocusRequest` & noisy receiver | `ConfigAndSecurityTest`, `RecordingPathsAndShizukuTest`, `ScrcpyProtocolAndConfigTest`, `ServerExtractorTest`; live recording requires Shizuku + hardware |
+[Earlier interaction map](https://github.com/techyhafiz/callpilot/blob/153fbee596059f54e8ad5762cfeda00e9ca223e7/INTERACTION_TEST_MATRIX.md)

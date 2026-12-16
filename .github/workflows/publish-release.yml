@@ -1,0 +1,62 @@
+name: Publish verified CallPilot release
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/publish-release.json']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check provenance and publish the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          read_file() {
+            gh api "repos/$GH_REPO/contents/$1?ref=$2" --jq '.content' | base64 -d
+          }
+          read_file .github/publish-release.json "$GITHUB_SHA" > request.json
+          run=$(jq -er '.verification | numbers' request.json)
+          checks=$(jq -er '.checks | numbers' request.json)
+          [[ "$run" =~ ^[0-9]+$ && "$checks" =~ ^[0-9]+$ ]]
+          check_run() {
+            gh api "repos/$GH_REPO/actions/runs/$1" | jq -er --arg path ".github/workflows/$2.yml" --arg repo "$GH_REPO" \
+              'select(.head_branch == "main" and .conclusion == "success" and .head_repository.full_name == $repo and .path == $path) | .head_sha'
+          }
+          verified=$(check_run "$run" verify-apk)
+          checked=$(check_run "$checks" android-checks)
+          [[ "$verified" =~ ^[0-9a-f]{40}$ && "$checked" =~ ^[0-9a-f]{40}$ ]]
+          read_file .github/apk-release.json "$verified" > verified.json
+          read_file .github/apk-release.json "$GITHUB_SHA" | cmp - verified.json
+          version=$(jq -er '.version' verified.json)
+          code=$(jq -er '.code | numbers' verified.json)
+          target=$(jq -er '.source' verified.json)
+          digest=$(jq -er '.signed_sha256' verified.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$target" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
+          # Match the application and test sources at the build, checks and publication commits.
+          tree_id() {
+            gh api "repos/$GH_REPO/contents/app?ref=$1" --jq '.[] | select(.name == "src") | .sha'
+          }
+          src=$(tree_id "$target")
+          [[ "$src" =~ ^[0-9a-f]{40}$ && "$src" == "$(tree_id "$checked")" && "$src" == "$(tree_id "$GITHUB_SHA")" ]]
+          gh run download "$run" -n signed-release -D dist
+          apk="CallPilot-$version-core-release.apk"
+          mv dist/CallPilot-release.apk "$apk"
+          echo "$digest  $apk" | sha256sum -c -
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          jq -er '.notes | strings' request.json > notes.md
+          printf '\n[Verification report](https://github.com/%s/blob/%s/TEST_REPORT.md) · [Android install test](https://github.com/%s/actions/runs/%s)\n\nAPK SHA-256 `%s`\n' "$GH_REPO" "$GITHUB_SHA" "$GH_REPO" "$run" "$digest" >> notes.md
+          gh release create "v$version" "$apk" --target "$target" --title "CallPilot $version (Build $code)" --notes-file notes.md
+          gh release view "v$version" --json url,assets,isDraft,isPrerelease
