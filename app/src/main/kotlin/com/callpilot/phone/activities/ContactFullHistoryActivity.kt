@@ -1,164 +1,168 @@
 package com.callpilot.phone.activities
 
-import android.content.res.ColorStateList
 import android.os.Bundle
 import android.provider.CallLog.Calls
-import org.fossify.commons.extensions.beGone
-import org.fossify.commons.extensions.beVisible
-import org.fossify.commons.extensions.getColorStateList
-import org.fossify.commons.extensions.getContrastColor
-import org.fossify.commons.extensions.hasPermission
-import org.fossify.commons.extensions.updateTextColors
-import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.NavigationIcon
-import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
-import com.callpilot.phone.R
-import com.callpilot.phone.adapters.ContactCallHistoryAdapter
-import com.callpilot.phone.databinding.ActivityContactFullHistoryBinding
-import com.callpilot.phone.extensions.config
+import android.text.format.DateFormat
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallMade
+import androidx.compose.material.icons.automirrored.outlined.CallMissed
+import androidx.compose.material.icons.automirrored.outlined.CallReceived
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.callpilot.phone.extensions.startCallWithConfirmationCheck
 import com.callpilot.phone.helpers.RecentsHelper
-import com.callpilot.phone.models.CallLogItem
 import com.callpilot.phone.models.RecentCall
-
-import android.graphics.Color
-import org.fossify.commons.extensions.adjustForContrast
+import com.callpilot.phone.ui.components.PilotGroup
+import com.callpilot.phone.ui.components.PilotHeading
+import com.callpilot.phone.ui.components.RelayAvatar
+import com.callpilot.phone.ui.components.RelayFlowRow
+import com.callpilot.phone.ui.settings.SettingsListPage
+import com.callpilot.phone.ui.theme.RelayTextTokens
+import com.callpilot.phone.ui.theme.RelayTheme
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
+import java.util.Date
+import java.util.Locale
 
 class ContactFullHistoryActivity : SimpleActivity() {
-    private val binding by viewBinding(ActivityContactFullHistoryBinding::inflate)
-    private lateinit var adapter: ContactCallHistoryAdapter
     private lateinit var seedCall: RecentCall
-    private var allCalls = listOf<RecentCall>()
-    private var selectedFilter = FILTER_ALL
+    private var calls by mutableStateOf<List<RecentCall>?>(null)
+    private var canRead by mutableStateOf(false)
+    private var loadVersion = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(binding.root)
-
-        binding.apply {
-            setupEdgeToEdge(padBottomSystem = listOf(contactFullHistoryList))
-            setupMaterialScrollListener(contactFullHistoryList, contactFullHistoryAppbar)
-        }
-
         seedCall = getSeedCall() ?: run {
             finish()
             return
         }
-
-        binding.contactFullHistoryToolbar.title = "History with ${seedCall.name}"
-
-        adapter = ContactCallHistoryAdapter(this)
-        binding.contactFullHistoryList.adapter = adapter
-
-        val bgColor = getNovaBackgroundColor()
-        binding.contactFullHistoryCoordinator.setBackgroundColor(bgColor)
-        binding.contactFullHistoryAppbar.setBackgroundColor(bgColor)
-        binding.contactFullHistoryToolbar.setBackgroundColor(bgColor)
-        binding.contactFullHistoryToolbar.setTitleTextColor(bgColor.getContrastColor())
-        binding.contactFullHistoryFilterScroll.setBackgroundColor(bgColor)
-
-        updateTextColors(binding.contactFullHistoryCoordinator)
-        setupFilterChips()
-
-        loadCallHistory()
+        enableEdgeToEdge()
+        setContent { RelayTheme { CallHistory() } }
     }
 
     override fun onResume() {
         super.onResume()
-        setupTopAppBar(binding.contactFullHistoryAppbar, NavigationIcon.Arrow)
-    }
-
-    private fun setupFilterChips() {
-        binding.apply {
-            chipAll.setOnClickListener { filterCalls(FILTER_ALL) }
-            chipIncoming.setOnClickListener { filterCalls(FILTER_INCOMING) }
-            chipOutgoing.setOnClickListener { filterCalls(FILTER_OUTGOING) }
-            chipMissed.setOnClickListener { filterCalls(FILTER_MISSED) }
-        }
-        updateFilterChipsUI()
-    }
-
-    private fun filterCalls(filter: Int) {
-        selectedFilter = filter
-        updateFilterChipsUI()
-        applyFilter()
-    }
-
-    private fun updateFilterChipsUI() {
-        val bgColor = getNovaBackgroundColor()
-        val accentColor = getNovaAccentColor()
-        val selectedAccent = accentColor.adjustForContrast(bgColor)
-        val selectedBgState = ColorStateList.valueOf(selectedAccent)
-
-        val cardBgColor = resources.getColor(R.color.nova_card, theme)
-        val unselectedBgState = ColorStateList.valueOf(cardBgColor)
-
-        val selectedTextColor = selectedAccent.getContrastColor()
-        val unselectedTextColor = cardBgColor.getContrastColor()
-
-        binding.apply {
-            arrayOf(chipAll, chipIncoming, chipOutgoing, chipMissed).forEachIndexed { index, textView ->
-                val isSelected = index == selectedFilter
-                if (isSelected) {
-                    textView.backgroundTintList = selectedBgState
-                    textView.setTextColor(selectedTextColor)
-                    textView.setTypeface(null, android.graphics.Typeface.BOLD)
-                } else {
-                    textView.backgroundTintList = unselectedBgState
-                    textView.setTextColor(unselectedTextColor)
-                    textView.setTypeface(null, android.graphics.Typeface.NORMAL)
-                }
-            }
-        }
-    }
-
-    private fun applyFilter() {
-        val filteredCalls = when (selectedFilter) {
-            FILTER_INCOMING -> allCalls.filter { it.type == Calls.INCOMING_TYPE || it.type == Calls.ANSWERED_EXTERNALLY_TYPE }
-            FILTER_OUTGOING -> allCalls.filter { it.type == Calls.OUTGOING_TYPE }
-            FILTER_MISSED -> allCalls.filter { it.type == Calls.MISSED_TYPE || it.type == Calls.REJECTED_TYPE || it.type == Calls.BLOCKED_TYPE }
-            else -> allCalls
-        }
-        adapter.submitItems(groupCallsByDate(filteredCalls))
+        if (::seedCall.isInitialized) loadCallHistory()
     }
 
     private fun loadCallHistory() {
-        if (!hasPermission(PERMISSION_READ_CALL_LOG)) {
-            binding.progressIndicator.hide()
+        val version = ++loadVersion
+        canRead = hasPermission(PERMISSION_READ_CALL_LOG)
+        if (!canRead) {
+            calls = null
             return
         }
+        RecentsHelper(this).getRecentCallsForNumber(seedCall) { matches ->
+            runOnUiThread {
+                if (isDestroyed || isFinishing || loadVersion != version) return@runOnUiThread
+                calls = matches.ifEmpty {
+                    if (intent.hasExtra(ContactCallHistoryActivity.EXTRA_CALL_ID)) listOf(seedCall) else emptyList()
+                }.sortedByDescending { it.startTS }
+            }
+        }
+    }
 
-        val groupedCalls = seedCall.groupedCalls
-        if (!groupedCalls.isNullOrEmpty()) {
-            allCalls = groupedCalls.sortedByDescending { it.startTS }
-            binding.progressIndicator.hide()
-            applyFilter()
-        } else {
-            RecentsHelper(this).getRecentCallsForNumber(seedCall) { calls ->
-                runOnUiThread {
-                    if (isDestroyed || isFinishing) return@runOnUiThread
-                    binding.progressIndicator.hide()
-                    allCalls = calls.ifEmpty {
-                        if (intent.hasExtra(ContactCallHistoryActivity.EXTRA_CALL_ID)) listOf(seedCall) else emptyList()
+    private fun RecentCall.date() = Date(if (startTS > 10_000_000_000L) startTS else startTS * 1000L)
+
+    private fun RecentCall.kind(): String = when (type) {
+        Calls.OUTGOING_TYPE -> "Outgoing"
+        Calls.INCOMING_TYPE, Calls.ANSWERED_EXTERNALLY_TYPE -> "Incoming"
+        Calls.BLOCKED_TYPE -> "Blocked"
+        Calls.REJECTED_TYPE -> "Declined"
+        Calls.MISSED_TYPE -> "Missed"
+        Calls.VOICEMAIL_TYPE -> "Voicemail"
+        else -> "Call"
+    }
+
+    @Composable
+    private fun CallHistory() {
+        var filter by rememberSaveable { mutableStateOf("All") }
+        val name = seedCall.name.ifBlank { seedCall.phoneNumber.ifBlank { "Unknown caller" } }
+        val missed = setOf("Missed", "Blocked", "Declined")
+        val dayGroups = remember(calls, filter) {
+            val date = DateFormat.getMediumDateFormat(this)
+            calls.orEmpty().filter {
+                when (filter) {
+                    "All" -> true
+                    "Missed" -> it.kind() in missed
+                    else -> filter == it.kind()
+                }
+            }.groupBy { date.format(it.date()) }
+        }
+        SettingsListPage("Call history", back = { finish() }) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RelayAvatar(seedCall.photoUri, name, size = 58.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = RelayTextTokens.headlineMd)
+                        if (name != seedCall.phoneNumber) Text(seedCall.phoneNumber, style = RelayTextTokens.bodyMd)
                     }
-                    if (allCalls.isEmpty()) binding.contactFullHistoryToolbar.subtitle = "No calls yet"
-                    applyFilter()
+                }
+            }
+            if (!canRead) {
+                item {
+                    Button(onClick = { handlePermission(PERMISSION_READ_CALL_LOG) { if (it) loadCallHistory() } }) {
+                        Text("Allow access to call history")
+                    }
+                }
+            } else {
+                item {
+                    RelayFlowRow(Modifier.fillMaxWidth()) {
+                        listOf("All", "Incoming", "Outgoing", "Missed").forEach { option ->
+                            FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) })
+                        }
+                    }
+                }
+                if (calls == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                else if (dayGroups.isEmpty()) item {
+                    Text(if (filter == "All") "No calls yet" else "No ${filter.lowercase()} calls",
+                        Modifier.padding(vertical = 16.dp), style = RelayTextTokens.bodyLg)
+                }
+                dayGroups.forEach { (date, group) ->
+                    item { PilotHeading(date) }
+                    items(group) { entry -> HistoryEntry(entry, entry.kind() in missed) }
                 }
             }
         }
     }
 
-    private fun groupCallsByDate(recentCalls: List<RecentCall>): List<CallLogItem> {
-        val callLog = mutableListOf<CallLogItem>()
-        var lastDayCode = ""
-        for (call in recentCalls) {
-            val currentDayCode = call.dayCode
-            if (currentDayCode != lastDayCode) {
-                callLog += CallLogItem.Date(timestamp = call.startTS, dayCode = currentDayCode)
-                lastDayCode = currentDayCode
+    @Composable
+    private fun HistoryEntry(call: RecentCall, missed: Boolean) {
+        val time = DateFormat.getTimeFormat(this).format(call.date())
+        val details = listOfNotNull(
+            time, if (missed || call.duration <= 0) null else String.format(Locale.getDefault(), "%d:%02d", call.duration / 60, call.duration % 60),
+            if (call.simID != -1) "SIM ${call.simID}" else null,
+        )
+        PilotGroup {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(when {
+                    missed -> Icons.AutoMirrored.Outlined.CallMissed
+                    call.type == Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Outlined.CallMade
+                    else -> Icons.AutoMirrored.Outlined.CallReceived
+                }, null, tint = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(call.kind(), style = RelayTextTokens.titleMd)
+                    Text(details.joinToString(" · "), style = RelayTextTokens.bodyMd)
+                    if (call.phoneNumber != seedCall.phoneNumber) Text(call.phoneNumber, style = RelayTextTokens.bodyMd)
+                }
+                if (!call.isUnknownNumber && call.phoneNumber.any(Char::isDigit)) {
+                    IconButton(onClick = { startCallWithConfirmationCheck(call.phoneNumber, call.name) }) {
+                        Icon(Icons.Outlined.Call, "Call ${call.phoneNumber}", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
-            callLog += call
         }
-        return callLog
     }
 
     private fun getSeedCall(): RecentCall? {
@@ -182,12 +186,5 @@ class ContactFullHistoryActivity : SimpleActivity() {
             specificType = intent.getStringExtra(ContactCallHistoryActivity.EXTRA_SPECIFIC_TYPE).orEmpty(),
             isUnknownNumber = intent.getBooleanExtra(ContactCallHistoryActivity.EXTRA_IS_UNKNOWN_NUMBER, false),
         )
-    }
-
-    companion object {
-        private const val FILTER_ALL = 0
-        private const val FILTER_INCOMING = 1
-        private const val FILTER_OUTGOING = 2
-        private const val FILTER_MISSED = 3
     }
 }

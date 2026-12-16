@@ -327,7 +327,7 @@ fun PhonexaSetupWizardSheetContent(
                         PilotRow("Your name", Icons.Outlined.Person, owner.ifBlank { "Add" }) { sheet = "name" }
                         PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(voice)) { sheet = "voice" }
                         PilotRow("Personality", Icons.Outlined.Psychology, chosen.name) { sheet = "style" }
-                        PilotRow("Language", Icons.Outlined.Language, language.label, divider = false) { sheet = "language" }
+                        PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label, divider = false) { sheet = "language" }
                     }
                 }
                 else -> {
@@ -431,7 +431,7 @@ fun PhonexaSetupWizardSheetContent(
         "language" -> PilotSheet("Language", close) {
             PilotGroup {
                 GroupLanguage.entries.forEach { lang ->
-                    PilotRow(lang.label, Icons.Outlined.Language, selected = language == lang) { language = lang; close() }
+                    PilotRow(if (lang == GroupLanguage.ADAPTIVE) "Match the caller" else lang.label, Icons.Outlined.Language, selected = language == lang) { language = lang; close() }
                 }
             }
         }

@@ -138,7 +138,6 @@ import com.callpilot.phone.ui.ai.AiHandlingCallView
 import com.callpilot.phone.ui.ai.PhonexaAiInCallSheetContent
 import com.callpilot.phone.ui.components.RelayAvatar
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
-import com.callpilot.phone.ui.components.RelayUnderDevelopmentDialog
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayDimens
 import com.callpilot.phone.ui.theme.RelayTextTokens
@@ -222,7 +221,6 @@ fun RelayCallRootScreen(
     onDeclineHandoff: () -> Unit = {},
     onMinimize: () -> Unit = {},
 ) {
-    var underDevFeature by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showQuickReplySheet by remember { mutableStateOf(false) }
     var showRemindMeSheet by remember { mutableStateOf(false) }
     var showDtmfSheet by remember { mutableStateOf(false) }
@@ -724,14 +722,6 @@ fun RelayCallRootScreen(
                 onDismiss = { showPhonexaAiSheet = false },
             )
         }
-    }
-
-    underDevFeature?.let { (title, detail) ->
-        RelayUnderDevelopmentDialog(
-            featureName = title,
-            description = detail,
-            onDismiss = { underDevFeature = null },
-        )
     }
 }
 

@@ -895,7 +895,7 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun openCallHistoryDetails(call: RecentCall) {
-        Intent(this, ContactCallHistoryActivity::class.java).apply {
+        Intent(this, ContactFullHistoryActivity::class.java).apply {
             putExtra(ContactCallHistoryActivity.EXTRA_CALL_ID, call.id)
             putExtra(ContactCallHistoryActivity.EXTRA_PHONE_NUMBER, call.phoneNumber)
             putExtra(ContactCallHistoryActivity.EXTRA_NAME, call.name)

@@ -356,6 +356,10 @@ class GeminiLiveSetupTest {
             callStartTsSec = startMs / 1000L,
         )
         assertEquals(rec.id, matched?.id)
+        val records = AiVaultStore.callRecords.value
+        assertEquals(rec.id, AiVaultStore.findMatchingCallRecord(records, "9876543210", "Ayush", startMs)?.id)
+        assertNull(AiVaultStore.findMatchingCallRecord(records, "5550100000", "Ayush", startMs))
+        assertNull(AiVaultStore.findMatchingCallRecord(records, "9876543210", "Ayush", startMs + 181_000L))
 
         AiVaultStore.dismissCallAttention(app, rec.id)
         assertTrue(AiVaultStore.callRecords.value.first { it.id == rec.id }.attentionDismissed)

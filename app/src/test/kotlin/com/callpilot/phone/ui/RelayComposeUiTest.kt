@@ -447,6 +447,28 @@ class RelayComposeUiTest {
     }
 
     @Test
+    fun schedulingCanBeReviewedAndEditedWithoutDialingOrSaving() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AiVaultStore.resetForTest(app)
+        var placed = false
+        composeRule.setContent {
+            RelayTheme {
+                AskAiToCallSheetContent(
+                    recipientName = "Morgan", recipientNumber = "5550102", recipientPhoto = null,
+                    initialPrompt = "Confirm the appointment", startScheduled = true,
+                    onPlaceAiCall = { _, _, _ -> placed = true }, onDismiss = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("Review call").performClick()
+        composeRule.onNodeWithText("Review scheduled call").assertIsDisplayed()
+        composeRule.onNodeWithText("Schedule call").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit").performClick()
+        composeRule.onNodeWithText("Review call").assertIsDisplayed()
+        assertTrue(!placed && AiVaultStore.scheduledCalls.value.isEmpty())
+    }
+
+    @Test
     fun speedDialOpensTheRightSlotAndClearsOnlyTheChosenShortcut() {
         var requested = 0
         var removed = emptySet<Int>()
@@ -972,7 +994,7 @@ class RelayComposeUiTest {
                 phoneNumber = "+919876543210",
                 name = "Ayush",
                 photoUri = "",
-                startTS = callTsSec,
+                startTS = callTsSec * 1000L,
                 duration = 38,
                 type = Calls.INCOMING_TYPE,
                 simID = 1,
@@ -1114,8 +1136,11 @@ class RelayComposeUiTest {
 
             composeRule.onNodeWithText("Scheduled calls").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Scheduled calls (1)").assertIsDisplayed()
-            composeRule.onNodeWithText("Mom • ${com.callpilot.phone.ai.ScheduledAiCallScheduler.formatScheduleTimeIst(sched.scheduledAtMs)}").assertIsDisplayed()
+            composeRule.onNodeWithText("Schedule a call").assertIsDisplayed()
+            composeRule.onNodeWithText("Schedule a mode").assertIsDisplayed()
+            composeRule.onNodeWithText("Upcoming (1)").assertIsDisplayed()
+            composeRule.onNodeWithText("Mom").assertIsDisplayed()
+            composeRule.onNodeWithText("Ask about dinner", substring = true).assertIsDisplayed()
         } finally {
             AiVaultStore.clearChatMessages(app)
             AiVaultStore.deleteMemory(app, mem.id)

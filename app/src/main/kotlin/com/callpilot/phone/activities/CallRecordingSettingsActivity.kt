@@ -1,19 +1,32 @@
 package com.callpilot.phone.activities
 
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.callpilot.phone.ui.components.*
+import com.callpilot.phone.ui.theme.RelayTheme
+import com.callpilot.phone.ui.theme.RelayTextTokens
+import com.callpilot.phone.ui.settings.SettingsListPage
+import com.callpilot.phone.ui.settings.SettingsSwitchRow
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.annotation.DrawableRes
-import androidx.core.widget.addTextChangedListener
 import androidx.lifecycle.lifecycleScope
 import com.callpilot.phone.BuildConfig
 import com.callpilot.phone.R
-import com.callpilot.phone.databinding.ActivityCallRecordingSettingsBinding
-import com.callpilot.phone.databinding.ItemRecordingStatusBinding
 import com.callpilot.phone.helpers.ScrcpyServerImporter
 import com.callpilot.phone.recorder.CallRecordingManager
 import com.callpilot.phone.recorder.ShizukuAuthKeyStore
@@ -22,17 +35,7 @@ import com.callpilot.phone.recorder.scrcpy.ServerExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.fossify.commons.extensions.applyColorFilter
-import org.fossify.commons.extensions.beGone
-import org.fossify.commons.extensions.beVisible
-import org.fossify.commons.extensions.beVisibleIf
-import org.fossify.commons.extensions.getContrastColor
-import org.fossify.commons.extensions.getProperPrimaryColor
-import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.extensions.updateTextColors
-import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.NavigationIcon
 import rikka.shizuku.Shizuku
 
 /**
@@ -41,13 +44,20 @@ import rikka.shizuku.Shizuku
  * Authorization flow (unchanged): the user acknowledges the notice and enters the Shizuku auth key (Shizuku ->
  * "Control Shizuku using automation apps" -> "Show intents"). "Connect Shizuku" runs
  * [ShizukuConnectionManager.testConnection]: starts Shizuku with the key if it is not running, binds the recorder
- * service (Shizuku shows its permission dialog if Phonexa is not authorized), then stops Shizuku again if the test
+ * service (Shizuku shows its permission dialog if CallPilot is not authorized), then stops Shizuku again if the test
  * started it. Only a successful test saves the key and enables recording. The key is never logged.
  */
 class CallRecordingSettingsActivity : SimpleActivity() {
-    private val binding by viewBinding(ActivityCallRecordingSettingsBinding::inflate)
-    private var isTesting = false
-    private var isNoticeExpanded = false
+    private var isTesting by mutableStateOf(false)
+    private var isNoticeExpanded by mutableStateOf(false)
+    private var acknowledged by mutableStateOf(false)
+    private var enabled by mutableStateOf(false)
+    private var requestPermission by mutableStateOf(false)
+    private var showConnection by mutableStateOf(false)
+    private var keyInput by mutableStateOf("")
+    private var battery by mutableStateOf("")
+    private var resultMessage by mutableStateOf<Pair<String, Boolean>?>(null)
+    private val statuses = mutableStateMapOf<Int, Pair<Level, Int>>()
     private val serverImporter = ScrcpyServerImporter(this) { refreshServerStatus() }
 
     private enum class Level { OK, WARNING, ERROR }
@@ -65,60 +75,115 @@ class CallRecordingSettingsActivity : SimpleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(binding.root)
-        setupEdgeToEdge(padBottomSystem = listOf(binding.recordingSettingsScrollview))
-        setupMaterialScrollListener(binding.recordingSettingsScrollview, binding.recordingSettingsAppbar)
-
+        enableEdgeToEdge()
+        keyInput = ShizukuAuthKeyStore.getAuthKey(this)
+        acknowledged = ShizukuAuthKeyStore.isRecordingAllowed(this)
+        showConnection = !acknowledged
         Shizuku.addBinderReceivedListener(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        setContent { RelayTheme { RecordingOptions() } }
+    }
 
-        binding.apply {
-            recordingSettingsKey.setText(ShizukuAuthKeyStore.getAuthKey(this@CallRecordingSettingsActivity))
-            recordingSettingsAgree.isChecked = ShizukuAuthKeyStore.isRecordingAllowed(this@CallRecordingSettingsActivity)
-
-            recordingSettingsAgreeHolder.setOnClickListener {
-                recordingSettingsAgree.toggle()
-                if (!recordingSettingsAgree.isChecked && ShizukuAuthKeyStore.isRecordingAllowed(this@CallRecordingSettingsActivity)) {
-                    // Consent is required to record: withdrawing it turns recording off.
-                    disableRecording()
+    @Composable
+    private fun RecordingOptions() {
+        SettingsListPage(getString(R.string.call_recording_status_enabled), back = { finish() }) {
+            item {
+                PilotGroup {
+                    SettingsSwitchRow(
+                        title = getString(R.string.call_recording_enable),
+                        checked = enabled, enabled = !isTesting,
+                    ) { turnOn ->
+                        if (!turnOn) disableRecording()
+                        else {
+                            showConnection = true
+                            if (acknowledged) connect()
+                            else showResult(getString(R.string.call_recording_accept_notice_first), false)
+                        }
+                    }
+                    PilotRow("Saved recordings", Icons.Outlined.Folder, divider = false) {
+                        startActivity(Intent(this@CallRecordingSettingsActivity, RecordingsActivity::class.java))
+                    }
                 }
-                refreshStatus()
             }
-            recordingSettingsNoticeToggle.setOnClickListener {
-                isNoticeExpanded = !isNoticeExpanded
-                recordingSettingsNoticeFull.beVisibleIf(isNoticeExpanded)
-                recordingSettingsNoticeChevron.setImageResource(
-                    if (isNoticeExpanded) R.drawable.ic_chevron_up_vector else R.drawable.ic_chevron_down_vector
-                )
+            item {
+                PilotHeading(getString(R.string.call_recording_notice_title))
+                PilotGroup {
+                    Text(getString(R.string.call_recording_notice_summary), Modifier.padding(16.dp), style = RelayTextTokens.bodyMd)
+                    TextButton(onClick = { isNoticeExpanded = !isNoticeExpanded }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(if (isNoticeExpanded) "Hide notice" else getString(R.string.call_recording_notice_read))
+                    }
+                    if (isNoticeExpanded) Text(getString(R.string.call_recording_info),
+                        Modifier.padding(horizontal = 16.dp), style = RelayTextTokens.bodyMd)
+                    SettingsSwitchRow(getString(R.string.call_recording_agree), checked = acknowledged, enabled = !isTesting) {
+                        acknowledged = it
+                        resultMessage = null
+                        if (!it && enabled) disableRecording()
+                    }
+                }
             }
-            recordingSettingsKey.addTextChangedListener { recordingSettingsConnectResult.beGone() }
-            recordingSettingsConnect.setOnClickListener { connect() }
-            recordingSettingsGrantPermissionHolder.setOnClickListener { requestShizukuPermission() }
-            recordingSettingsEnableHolder.setOnClickListener {
-                if (recordingSettingsEnable.isChecked) disableRecording() else connect()
+            item {
+                PilotGroup {
+                    PilotRow("Connection", Icons.Outlined.Tune, if (showConnection) "Hide" else "Manage", divider = false) {
+                        showConnection = !showConnection
+                    }
+                    if (showConnection) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(getString(R.string.call_recording_key_help), style = RelayTextTokens.bodyMd)
+                            OutlinedTextField(
+                                value = keyInput, onValueChange = { keyInput = it; resultMessage = null },
+                                label = { Text(getString(R.string.call_recording_key_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                                enabled = !isTesting, modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(onClick = { connect() }, enabled = !isTesting && acknowledged, modifier = Modifier.fillMaxWidth()) {
+                                Text(getString(if (isTesting) R.string.call_recording_connecting else R.string.call_recording_connect))
+                            }
+                        }
+                    }
+                }
+                if (isTesting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                resultMessage?.let { (message, success) ->
+                    Text(message, Modifier.padding(12.dp), style = RelayTextTokens.bodyMd,
+                        color = if (success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                }
             }
-            recordingSettingsBatteryHolder.setOnClickListener { openShizukuAppSettings() }
-            // Core (F-Droid) build: lets the user (re)import scrcpy-server at any time.
-            if (!BuildConfig.SCRCPY_BUNDLED) statusServer.root.setOnClickListener { serverImporter.showMissingDialog() }
-            recordingSettingsFilesHolder.setOnClickListener {
-                startActivity(Intent(this@CallRecordingSettingsActivity, RecordingsActivity::class.java))
+            item {
+                PilotHeading(getString(R.string.call_recording_status))
+                PilotGroup {
+                    if (requestPermission) {
+                        PilotRow(getString(R.string.call_recording_grant_permission), Icons.Outlined.Security,
+                            detail = getString(R.string.call_recording_grant_permission_summary)) { requestShizukuPermission() }
+                    }
+                    val server = R.string.call_recording_status_server
+                    listOf(R.string.call_recording_status_installed, R.string.call_recording_status_running,
+                        R.string.call_recording_status_authorized, R.string.call_recording_status_key, server).forEach { label ->
+                        val (level, value) = statuses[label] ?: return@forEach
+                        if (label == server && !BuildConfig.SCRCPY_BUNDLED) {
+                            PilotRow(getString(label), Icons.Outlined.FileDownload, getString(value)) { serverImporter.showMissingDialog() }
+                        } else {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(when (level) {
+                                    Level.OK -> Icons.Outlined.CheckCircleOutline
+                                    Level.WARNING -> Icons.Outlined.Info
+                                    Level.ERROR -> Icons.Outlined.ErrorOutline
+                                }, null, tint = if (level == Level.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                                Text(getString(label), Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                                Text(getString(value), Modifier.weight(1f, fill = false), style = RelayTextTokens.bodyMd)
+                            }
+                        }
+                    }
+                    PilotRow(getString(R.string.call_recording_battery), Icons.Outlined.Settings,
+                        detail = battery, divider = false) { openShizukuAppSettings() }
+                }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        setupTopAppBar(binding.recordingSettingsAppbar, NavigationIcon.Arrow)
-        updateTextColors(binding.recordingSettingsHolder)
-        val primary = getProperPrimaryColor()
-        arrayOf(
-            binding.recordingSettingsStatusLabel, binding.recordingSettingsKeySectionLabel,
-            binding.recordingSettingsNoticeLabel, binding.recordingSettingsRecordingLabel
-        ).forEach { it.setTextColor(primary) }
-        binding.recordingSettingsNoticeChevron.applyColorFilter(getProperTextColor())
-        binding.recordingSettingsConnect.backgroundTintList = ColorStateList.valueOf(primary)
-        binding.recordingSettingsConnect.setTextColor(primary.getContrastColor())
         refreshStatus()
         refreshServerStatus()
     }
@@ -144,12 +209,12 @@ class CallRecordingSettingsActivity : SimpleActivity() {
         val allowed = ShizukuAuthKeyStore.isRecordingAllowed(this)
 
         setStatus(
-            binding.statusInstalled, R.string.call_recording_status_installed,
+            R.string.call_recording_status_installed,
             if (installed) Level.OK else Level.ERROR,
             if (installed) R.string.call_recording_value_yes else R.string.call_recording_value_not_installed
         )
         setStatus(
-            binding.statusRunning, R.string.call_recording_status_running,
+            R.string.call_recording_status_running,
             if (running || (keySaved && automation)) Level.OK else Level.WARNING,
             when {
                 running -> R.string.call_recording_value_running
@@ -158,7 +223,7 @@ class CallRecordingSettingsActivity : SimpleActivity() {
             }
         )
         setStatus(
-            binding.statusAuthorized, R.string.call_recording_status_authorized,
+            R.string.call_recording_status_authorized,
             when {
                 permission -> Level.OK
                 permanentlyDenied -> Level.ERROR
@@ -172,7 +237,7 @@ class CallRecordingSettingsActivity : SimpleActivity() {
             }
         )
         setStatus(
-            binding.statusKey, R.string.call_recording_status_key,
+            R.string.call_recording_status_key,
             if (keyVerified) Level.OK else Level.WARNING,
             when {
                 keyVerified -> R.string.call_recording_value_key_verified
@@ -181,26 +246,15 @@ class CallRecordingSettingsActivity : SimpleActivity() {
                 else -> R.string.call_recording_value_not_set
             }
         )
-        setStatus(
-            binding.statusEnabled, R.string.call_recording_status_enabled,
-            if (allowed) Level.OK else Level.WARNING,
-            if (allowed) R.string.call_recording_value_on else R.string.call_recording_value_off
+        enabled = allowed
+        requestPermission = running && !permission && !permanentlyDenied
+        battery = getString(
+            when {
+                !installed -> R.string.call_recording_value_not_installed
+                isShizukuBatteryUnrestricted() -> R.string.call_recording_battery_unrestricted
+                else -> R.string.call_recording_battery_optimized
+            }
         )
-
-        binding.apply {
-            recordingSettingsGrantPermissionHolder.beVisibleIf(running && !permission && !permanentlyDenied)
-            recordingSettingsEnable.isChecked = allowed
-            recordingSettingsConnect.isEnabled = !isTesting
-            recordingSettingsConnect.text = getString(if (isTesting) R.string.call_recording_connecting else R.string.call_recording_connect)
-            recordingSettingsEnableHolder.isEnabled = !isTesting
-            recordingSettingsBatterySummary.text = getString(
-                when {
-                    !installed -> R.string.call_recording_value_not_installed
-                    isShizukuBatteryUnrestricted() -> R.string.call_recording_battery_unrestricted
-                    else -> R.string.call_recording_battery_optimized
-                }
-            )
-        }
     }
 
     /** Hashes the server file off the main thread, then updates its status row. */
@@ -208,7 +262,7 @@ class CallRecordingSettingsActivity : SimpleActivity() {
         lifecycleScope.launch {
             val available = withContext(Dispatchers.IO) { ServerExtractor.isServerAvailable(applicationContext) }
             setStatus(
-                binding.statusServer, R.string.call_recording_status_server,
+                R.string.call_recording_status_server,
                 if (available) Level.OK else Level.ERROR,
                 when {
                     BuildConfig.SCRCPY_BUNDLED -> R.string.call_recording_value_server_bundled
@@ -219,19 +273,8 @@ class CallRecordingSettingsActivity : SimpleActivity() {
         }
     }
 
-    private fun setStatus(row: ItemRecordingStatusBinding, labelRes: Int, level: Level, valueRes: Int) {
-        val (@DrawableRes icon, color) = when (level) {
-            Level.OK -> R.drawable.ic_check_circle_vector to android.graphics.Color.parseColor("#1B6E2D")
-            Level.WARNING -> R.drawable.ic_warning_vector to android.graphics.Color.parseColor("#9A5B00")
-            Level.ERROR -> R.drawable.ic_error_vector to android.graphics.Color.parseColor("#B3261E")
-        }
-        row.statusIcon.setImageResource(icon)
-        row.statusIcon.applyColorFilter(color)
-        row.statusLabel.text = getString(labelRes)
-        row.statusLabel.setTextColor(getProperTextColor())
-        row.statusValue.text = getString(valueRes)
-        row.statusValue.setTextColor(if (level == Level.OK) getProperTextColor() else color)
-        row.root.contentDescription = "${getString(labelRes)}: ${getString(valueRes)}"
+    private fun setStatus(labelRes: Int, level: Level, valueRes: Int) {
+        statuses[labelRes] = level to valueRes
     }
 
     // -- Actions -------------------------------------------------------------------------------
@@ -260,9 +303,9 @@ class CallRecordingSettingsActivity : SimpleActivity() {
             refreshStatus()
             return
         }
-        val key = binding.recordingSettingsKey.text?.toString()?.trim().orEmpty()
+        val key = keyInput.trim()
         val error = when {
-            !binding.recordingSettingsAgree.isChecked -> R.string.call_recording_accept_notice_first
+            !acknowledged -> R.string.call_recording_accept_notice_first
             !ShizukuConnectionManager.isInstalled(this) && !ShizukuConnectionManager.isAvailable() -> R.string.call_recording_error_shizuku_not_installed
             key.isBlank() && !ShizukuConnectionManager.isAvailable() -> R.string.call_recording_key_required
             else -> null
@@ -276,13 +319,11 @@ class CallRecordingSettingsActivity : SimpleActivity() {
         // When Shizuku is already running, the test cannot use (and so cannot verify) the key.
         val keyWillBeUsed = !ShizukuConnectionManager.isAvailable()
         isTesting = true
-        binding.recordingSettingsProgress.beVisible()
-        binding.recordingSettingsConnectResult.beGone()
+        resultMessage = null
         refreshStatus()
         lifecycleScope.launch {
             val result = ShizukuConnectionManager.testConnection(this@CallRecordingSettingsActivity, key)
             isTesting = false
-            binding.recordingSettingsProgress.beGone()
             result.onSuccess {
                 val context = this@CallRecordingSettingsActivity
                 val keyChanged = key != ShizukuAuthKeyStore.getAuthKey(context)
@@ -315,17 +356,14 @@ class CallRecordingSettingsActivity : SimpleActivity() {
     }
 
     private fun disableRecording() {
+        resultMessage = null
         CallRecordingManager.stop()
         ShizukuAuthKeyStore.setRecordingAllowed(this, false)
         refreshStatus()
     }
 
     private fun showResult(message: String, success: Boolean) {
-        binding.recordingSettingsConnectResult.apply {
-            text = message
-            setTextColor(android.graphics.Color.parseColor(if (success) "#1B6E2D" else "#B3261E"))
-            beVisible()
-        }
+        resultMessage = message to success
     }
 
     private fun isShizukuBatteryUnrestricted(): Boolean {

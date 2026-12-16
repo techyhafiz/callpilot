@@ -2015,7 +2015,7 @@ object AiVaultStore {
     }
 
     /**
-     * Matches a system [RecentCall] entry (`startTS` in seconds) against recorded [AiCallRecord]s
+     * Matches a system [RecentCall] entry (Android milliseconds or legacy seconds) against recorded [AiCallRecord]s
      * by normalized last-10 digits (or non-phone display name) within ±180 seconds.
      */
     fun findMatchingCallRecord(
@@ -2026,7 +2026,7 @@ object AiVaultStore {
     ): AiCallRecord? {
         if (records.isEmpty()) return null
         val callDigits = normalizedDigitsLast10(phoneNumber)
-        val callStartMs = callStartTsSec * 1000L
+        val callStartMs = if (callStartTsSec > 10_000_000_000L) callStartTsSec else callStartTsSec * 1000L
         val cleanName = callerName.trim().lowercase()
 
         var best: AiCallRecord? = null
@@ -2037,7 +2037,8 @@ object AiVaultStore {
             if (diffMs > 180_000L) continue
             val recDigits = normalizedDigitsLast10(rec.phoneNumber)
             val phoneMatch = callDigits.length >= 7 && recDigits.length >= 7 && callDigits == recDigits
-            val nameMatch = !AiSettingsStore.isLikelyPhoneOrUnknown(callerName) &&
+            val nameMatch = (callDigits.length < 7 || recDigits.length < 7) &&
+                !AiSettingsStore.isLikelyPhoneOrUnknown(callerName) &&
                 cleanName.isNotEmpty() &&
                 rec.callerName.trim().lowercase() == cleanName
             if ((phoneMatch || nameMatch) && diffMs < bestDiffMs) {

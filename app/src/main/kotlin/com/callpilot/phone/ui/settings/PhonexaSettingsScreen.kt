@@ -373,7 +373,7 @@ fun PhonexaSettingsScreen(
                             PilotGroup {
                                 PilotRow("Voice", Icons.Outlined.GraphicEq, resolvedVoiceLabel) { showVoicePickerSheet = true }
                                 PilotRow("Personality", Icons.Outlined.Psychology, activePersonaName) { showPersonaStudioSheet = true }
-                                PilotRow("Language", Icons.Outlined.Language, language.label) { showLanguage = true }
+                                PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label) { showLanguage = true }
                                 PilotRow("Your name", Icons.Outlined.Person, aiSettings.ownerName) {
                                     focusPersonaSectionOnSetup = true
                                     showAiSetupSheet = true
