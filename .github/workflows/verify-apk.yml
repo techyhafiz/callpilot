@@ -1,0 +1,102 @@
+name: Verify signed Android package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/apk-release.json'
+      - '.github/workflows/verify-apk.yml'
+      - '.github/scripts/smoke_android.py'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  signed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get the exact tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(jq -er '.run | numbers' .github/apk-release.json)
+          sha=$(jq -er '.source' .github/apk-release.json)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha == $sha and .head_branch == "main" and .conclusion == "success" and .path == ".github/workflows/android-release.yml"'
+          gh run download "$run" -n CallPilot-core-release-unsigned -D build
+      - name: Attach the public signature and verify the package
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, struct
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          r = json.loads(Path(".github/apk-release.json").read_text())
+          apk = Path("build/CallPilot-core-release-unsigned.apk")
+          data = apk.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == r["unsigned_sha256"]
+          block = base64.b64decode(r["signature_block"], validate=True)
+          assert block[-16:] == b"APK Sig Block 42"
+          with ZipFile(apk) as archive:
+              directory = archive.start_dir
+          trailer = data.rfind(b"PK\x05\x06")
+          assert trailer > directory and struct.unpack_from("<I", data, trailer + 16)[0] == directory
+          signed = bytearray(data)
+          struct.pack_into("<I", signed, trailer + 16, directory + len(block))
+          signed[directory:directory] = block
+          assert hashlib.sha256(signed).hexdigest() == r["signed_sha256"]
+          Path("CallPilot-release.apk").write_bytes(signed)
+          signed[1050] ^= 1
+          Path("modified.apk").write_bytes(signed)
+          PY
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk=CallPilot-release.apk
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee verify.txt
+          certificate=$(jq -er '.certificate_sha256' .github/apk-release.json)
+          grep -Fx "Signer #1 certificate SHA-256 digest: $certificate" verify.txt
+          if "$tools/apksigner" verify modified.apk 2>/dev/null; then exit 1; fi
+          echo "PASS modified APK was rejected"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          version=$(jq -er '.version' .github/apk-release.json)
+          code=$(jq -er '.code | numbers' .github/apk-release.json)
+          grep -F "package: name='com.callpilot.phone' versionCode='$code' versionName='$version'" badging.txt
+          if grep -q '^application-debuggable' badging.txt; then exit 1; fi
+          sha256sum "$apk"
+      - name: Save verified signed package
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-release
+          path: CallPilot-release.apk
+          compression-level: 0
+          if-no-files-found: error
+      - name: Boot Android 16 and check the installed release
+        timeout-minutes: 17
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sudo chown "$(id -un)" /dev/kvm
+          sdkmanager --install "emulator" "platform-tools" "system-images;android-36;google_apis;x86_64"
+          echo no | avdmanager create avd --name release --package "system-images;android-36;google_apis;x86_64" --device pixel_6 --force
+          emulator @release -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -memory 3072 -cores 2 > "$RUNNER_TEMP/boot.log" 2>&1 &
+          trap 'tail -n 25 "$RUNNER_TEMP/boot.log"; adb logcat -b crash -d | tail -n 70; adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb install -r CallPilot-release.apk
+          adb logcat -c
+          python3 .github/scripts/smoke_android.py
+          if adb logcat -d -b crash | grep -F 'Process: com.callpilot.phone,'; then exit 1; fi
