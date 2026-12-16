@@ -356,6 +356,10 @@ class GeminiLiveSetupTest {
             callStartTsSec = startMs / 1000L,
         )
         assertEquals(rec.id, matched?.id)
+        val records = AiVaultStore.callRecords.value
+        assertEquals(rec.id, AiVaultStore.findMatchingCallRecord(records, "9876543210", "Ayush", startMs)?.id)
+        assertNull(AiVaultStore.findMatchingCallRecord(records, "5550100000", "Ayush", startMs))
+        assertNull(AiVaultStore.findMatchingCallRecord(records, "9876543210", "Ayush", startMs + 181_000L))
 
         AiVaultStore.dismissCallAttention(app, rec.id)
         assertTrue(AiVaultStore.callRecords.value.first { it.id == rec.id }.attentionDismissed)
@@ -631,7 +635,7 @@ class GeminiLiveSetupTest {
             customInstructions = "",
         )
         assertEquals("Charon", AiSettingsStore.IN_CALL_DEFAULT_VOICE)
-        assertEquals("Charon (In-Call Default)", AiSettingsStore.voiceDisplayLabel("Charon"))
+        assertEquals("Calm", AiSettingsStore.voiceDisplayLabel("Charon"))
         assertEquals("Charon", AiVaultStore.DEFAULT_JARVIS_PERSONA.voiceName)
         assertEquals("Charon", AiVaultStore.effectiveVoiceName(app))
 
@@ -646,6 +650,65 @@ class GeminiLiveSetupTest {
         AiVaultStore.resetToDefaultPersona(app)
         assertEquals("Charon", AiVaultStore.effectiveVoiceName(app))
         AiVaultStore.resetForTest(app)
+    }
+
+    @Test
+    fun languageAndVoiceAreRememberedForEachPersonalityAfterReload() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AiVaultStore.resetForTest(app)
+        try {
+            AiVaultStore.updateActivePersonaVoice(app, "Puck")
+            AiVaultStore.updateActivePersonaLanguage(app, GroupLanguage.ENGLISH)
+            val work = AiVaultStore.createOrUpdatePersona(
+                context = app, name = "Work", ownerStylePrompt = "Keep replies short",
+                voiceName = "Kore", activateNow = true,
+            )
+            AiVaultStore.updateActivePersonaLanguage(app, GroupLanguage.HINDI)
+            AiVaultStore.updateActivePersonaVoice(app, "Aoede")
+            AiVaultStore.reloadForTest(app)
+            assertEquals(work.id, AiVaultStore.getActivePersona(app).id)
+            assertEquals(GroupLanguage.HINDI, AiVaultStore.getActivePersona(app).defaultLanguage)
+            assertEquals("Aoede", AiVaultStore.effectiveVoiceName(app))
+            AiVaultStore.switchActivePersona(app, AiVaultStore.DEFAULT_JARVIS_PERSONA_ID)
+            AiVaultStore.reloadForTest(app)
+            assertEquals(GroupLanguage.ENGLISH, AiVaultStore.getActivePersona(app).defaultLanguage)
+            assertEquals("Puck", AiVaultStore.effectiveVoiceName(app))
+            assertEquals("Friendly", AiSettingsStore.voiceDisplayLabel(AiVaultStore.effectiveVoiceName(app)))
+            AiVaultStore.switchActivePersona(app, work.id)
+            assertEquals("Aoede", AiVaultStore.effectiveVoiceName(app))
+            assertEquals(GroupLanguage.HINDI, AiVaultStore.getActivePersona(app).defaultLanguage)
+        } finally {
+            AiVaultStore.resetToDefaultPersona(app)
+            AiVaultStore.resetForTest(app)
+        }
+    }
+
+    @Test
+    fun savedCallNotesSurviveSummaryUpdatesAndCannotRestoreDeletedCalls() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AiVaultStore.resetForTest(app)
+        try {
+            val call = AiVaultStore.addCallRecord(app, AiCallRecord(
+                id = 0L, callerName = "Test", phoneNumber = "5550100", direction = "incoming",
+                startedAtMs = 1000L, durationSec = 90, modeLabel = "Busy", shortSummary = "Delivery",
+                savedNotesSummary = listOf("Leave at reception"),
+            ))
+            assertFalse(AiVaultStore.appendCallNote(app, call.id, "  "))
+            assertTrue(AiVaultStore.appendCallNote(app, call.id, "  Collect after lunch  "))
+            AiVaultStore.updateCallRecordSummary(app, call.id, "Parcel received", true, false, "Collect")
+            AiVaultStore.dismissCallAttention(app, call.id)
+            AiVaultStore.reloadForTest(app)
+            val saved = AiVaultStore.callRecords.value.single()
+            assertEquals("Parcel received", saved.shortSummary)
+            assertTrue(saved.attentionDismissed)
+            assertEquals(listOf("Leave at reception", "Collect after lunch"), saved.savedNotesSummary)
+            AiVaultStore.deleteCallRecord(app, call.id)
+            assertFalse(AiVaultStore.appendCallNote(app, call.id, "Another note"))
+            AiVaultStore.reloadForTest(app)
+            assertTrue(AiVaultStore.callRecords.value.isEmpty())
+        } finally {
+            AiVaultStore.resetForTest(app)
+        }
     }
 
     @Test

@@ -1,5 +1,16 @@
 package com.callpilot.phone.ui.call
 
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import com.callpilot.phone.ui.components.PilotGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import com.callpilot.phone.ui.components.JarvisOrb
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -127,7 +138,6 @@ import com.callpilot.phone.ui.ai.AiHandlingCallView
 import com.callpilot.phone.ui.ai.PhonexaAiInCallSheetContent
 import com.callpilot.phone.ui.components.RelayAvatar
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
-import com.callpilot.phone.ui.components.RelayUnderDevelopmentDialog
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayDimens
 import com.callpilot.phone.ui.theme.RelayTextTokens
@@ -142,6 +152,7 @@ data class CallParticipantSummary(
     val numberLabel: String,
     val photoUri: String?,
     val isFavorite: Boolean = false,
+    val wallpaper: String? = null,
 )
 
 data class RelayCallUiModel(
@@ -166,6 +177,7 @@ data class RelayCallUiModel(
     val recordingState: CallRecordingManager.State,
     val disableSwipeToAnswer: Boolean = false,
     val showCallHeartbeat: Boolean = true,
+    val connected: Boolean = false,
     val callAudioLevel: Float = 0f,
     val callVolumeFraction: Float = 0.6f,
     val hasLiveAudioLevel: Boolean = false,
@@ -207,8 +219,8 @@ fun RelayCallRootScreen(
     onCancelAutoAnswer: () -> Unit = {},
     onAcceptHandoff: () -> Unit = onTakeOverCall,
     onDeclineHandoff: () -> Unit = {},
+    onMinimize: () -> Unit = {},
 ) {
-    var underDevFeature by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showQuickReplySheet by remember { mutableStateOf(false) }
     var showRemindMeSheet by remember { mutableStateOf(false) }
     var showDtmfSheet by remember { mutableStateOf(false) }
@@ -216,6 +228,14 @@ fun RelayCallRootScreen(
     var showPhonexaAiSheet by remember { mutableStateOf(false) }
     var customReplyText by remember { mutableStateOf("") }
     var dtmfDigits by remember { mutableStateOf("") }
+
+    LaunchedEffect(model.waitingParticipant, aiState.handoffPending, aiState.mode) {
+        if (model.waitingParticipant != null || aiState.handoffPending || aiState.mode == AiCallMode.AI_HANDLING) {
+            showDtmfSheet = false
+            showAudioEndpointSheet = false
+            showPhonexaAiSheet = false
+        }
+    }
 
     LaunchedEffect(model.isIncoming, model.isEnded) {
         if (!model.isIncoming || model.isEnded) {
@@ -234,7 +254,9 @@ fun RelayCallRootScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface,
     ) {
-        if (model.isIncoming) {
+        if (model.waitingParticipant != null && !model.isEnded && !aiState.handoffPending) {
+            WaitingCallContent(model, model.waitingParticipant, onAcceptWaitingCall, onDeclineWaitingCall)
+        } else if (model.isIncoming) {
             IncomingCallContent(
                 model = model,
                 autoAnswerSeconds = aiState.autoAnswerSecondsRemaining,
@@ -248,6 +270,7 @@ fun RelayCallRootScreen(
             )
         } else if (aiState.mode == AiCallMode.AI_HANDLING && !model.isEnded) {
             AiHandlingCallView(
+                onMinimize = onMinimize,
                 participant = model.primaryParticipant,
                 durationText = model.durationText,
                 aiState = aiState,
@@ -283,8 +306,8 @@ fun RelayCallRootScreen(
                 onMergeCalls = onMergeCalls,
                 onEndHeldCall = onEndHeldCall,
                 onManageConference = onManageConference,
-                onAcceptWaitingCall = onAcceptWaitingCall,
-                onDeclineWaitingCall = onDeclineWaitingCall,
+                onMinimize = onMinimize,
+                onGiveToJarvis = onHandOverToAiMidCall,
                 onToggleRecording = onToggleRecording,
                 onEndCall = onEndCall,
             )
@@ -700,14 +723,6 @@ fun RelayCallRootScreen(
             )
         }
     }
-
-    underDevFeature?.let { (title, detail) ->
-        RelayUnderDevelopmentDialog(
-            featureName = title,
-            description = detail,
-            onDismiss = { underDevFeature = null },
-        )
-    }
 }
 
 @Composable
@@ -722,354 +737,173 @@ private fun IncomingCallContent(
     onAcceptForAiClick: () -> Unit,
     onCancelAutoAnswer: () -> Unit = {},
 ) {
-    val dotAlpha by rememberInfiniteTransition(label = "incoming_dot").animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "dot_alpha",
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .relayTopBarInsets()
-            .navigationBarsPadding()
-            .padding(horizontal = RelayDimens.pageMargin)
-            .padding(top = 32.dp, bottom = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        // Top Status Pill (incoming_call/code.html lines 156-163)
-        Surface(
-            shape = CircleShape,
-            color = RelayTheme.colors.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            shadowElevation = 1.dp,
-            modifier = Modifier.padding(top = 4.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val successColor = RelayTheme.colors.success
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .drawBehind {
-                            drawCircle(color = successColor, alpha = dotAlpha)
-                        },
-                )
-                Text(
-                    text = "Incoming call",
-                    style = RelayTextTokens.labelMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                model.activeSimLabel?.let { simLabel ->
-                    Text("•", color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = simLabel,
-                        style = RelayTextTokens.labelSm,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+    CallStage(Color(0xFFC8F2EA), model.primaryParticipant.wallpaper) {
+        val caller = model.primaryParticipant
+        Text(listOfNotNull("Incoming call", model.activeSimLabel).joinToString(" · "),
+            style = RelayTextTokens.titleMd, color = MaterialTheme.colorScheme.primary)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CallIdentity(caller, diameter = 126.dp)
+            if (caller.isFavorite) Text("Favourite", style = RelayTextTokens.labelLg)
         }
-
-        // Centered Caller Stage with 4-Ring Acoustic Halo + 15-bar waveform
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            RelayAvatar(
-                photoUri = model.primaryParticipant.photoUri,
-                name = model.primaryParticipant.displayName,
-                size = 128.dp,
-                borderColor = null,
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = model.primaryParticipant.displayName,
-                    style = RelayTextTokens.displayLgMobile,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (model.primaryParticipant.phoneNumber.isNotBlank() &&
-                    model.primaryParticipant.phoneNumber != model.primaryParticipant.displayName
-                ) {
-                    val subtitle = if (model.primaryParticipant.numberLabel.isNotBlank()) {
-                        "${model.primaryParticipant.phoneNumber} • ${model.primaryParticipant.numberLabel}"
-                    } else {
-                        model.primaryParticipant.phoneNumber
-                    }
-                    Text(
-                        text = subtitle,
-                        style = RelayTextTokens.monoMd,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = onOpenMessageSheet) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Message")
                 }
-                if (model.primaryParticipant.isFavorite) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.padding(top = 4.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "Favorite contact",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
+                TextButton(onClick = onOpenRemindMeSheet) {
+                    Icon(Icons.Outlined.NotificationsNone, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Remind me")
                 }
             }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 15-bar Incoming Ringtone Waveform (incoming_call/code.html lines 185-201)
-            RelayWaveformBars(
-                barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
-                barHeightsDp = listOf(6f, 12f, 18f, 10f, 22f, 14f, 24f, 16f, 24f, 14f, 22f, 10f, 18f, 12f, 6f),
-                barOpacities = listOf(0.45f, 0.6f, 0.8f, 0.65f, 0.95f, 0.75f, 1f, 0.85f, 1f, 0.75f, 0.95f, 0.65f, 0.8f, 0.6f, 0.45f),
-                heightDp = 28,
-            )
-        }
-
-        // Bottom Call Decision Controls (incoming_call/code.html lines 206-256)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Row 1: Message & Remind me
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    onClick = onOpenMessageSheet,
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 44.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Message",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onOpenRemindMeSheet,
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 44.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Alarm,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Remind me",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
             if (autoAnswerSeconds != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "$activeModeLabel mode • AI picking up in ${autoAnswerSeconds}s",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            onClick = onCancelAutoAnswer,
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLowest,
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Row 2: Secondary Phase 2 preview action (demoted below real Answer/Decline controls)
-            Surface(
-                onClick = onAcceptForAiClick,
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Accept for AI",
-                        style = RelayTextTokens.labelMd,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-
-            // Row 3: Tap Buttons (when disableSwipeToAnswer) or Horizontal 2-Way Slider + caption
-            if (model.disableSwipeToAnswer) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Button(
-                        onClick = onDeclineCall,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(60.dp),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CallEnd,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = "Decline", style = RelayTextTokens.titleMd)
-                    }
-                    Button(
-                        onClick = onAcceptCall,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(60.dp),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RelayTheme.colors.success,
-                            contentColor = RelayTheme.colors.onSuccess,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Call,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = "Answer", style = RelayTextTokens.titleMd)
-                    }
+                Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    JarvisOrb(32.dp)
+                    Text("$activeModeLabel · Jarvis answers in ${autoAnswerSeconds}s", Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                    TextButton(onClick = onCancelAutoAnswer) { Text("Cancel") }
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    key(model.primaryParticipant.phoneNumber, model.primaryParticipant.displayName) {
-                        IncomingSwipeTrack(
-                            onAcceptCall = onAcceptCall,
-                            onDeclineCall = onDeclineCall,
-                        )
-                    }
-                    Text(
-                        text = "Slide left to decline • Slide right to accept",
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                JarvisCallButton("Let Jarvis answer", onAcceptForAiClick)
+            }
+            Spacer(Modifier.height(8.dp))
+            if (model.disableSwipeToAnswer) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    CallAction("Decline", Icons.Outlined.CallEnd, Color(0xFFE73B48), onDeclineCall)
+                    CallAction("Answer", Icons.Outlined.Call, Color(0xFF00896D), onAcceptCall)
                 }
+            } else {
+                key(caller.phoneNumber, caller.displayName) {
+                    IncomingSwipeTrack(onAcceptCall, onDeclineCall)
+                }
+                Text("Swipe left to decline or right to answer", style = RelayTextTokens.bodyMd)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallViewport(
+    tint: Color,
+    wallpaper: String?,
+    padding: Modifier,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint, Color(0xFFF3F6F7))))) {
+        if (!wallpaper.isNullOrBlank()) {
+            AsyncImage(
+                model = wallpaper,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = .24f,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().relayTopBarInsets().navigationBarsPadding().then(padding),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun CallStage(tint: Color, wallpaper: String?, content: @Composable ColumnScope.() -> Unit) {
+    CallViewport(tint, wallpaper, Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+        val viewport = maxHeight
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun CallIdentity(
+    person: CallParticipantSummary,
+    diameter: Dp,
+    extra: String? = null,
+    level: Float = 0f,
+    waiting: Boolean = false,
+) {
+    val accent = if (waiting) Color(0xFF4165A8) else Color(0xFF006867)
+    val response by animateFloatAsState(level.coerceIn(0f, 1f), label = "Voice level")
+    Box(Modifier.size(diameter + 44.dp).semantics { contentDescription = "Caller avatar" }, contentAlignment = Alignment.Center) {
+        repeat(3) { ring ->
+            Box(Modifier.size(diameter + (10 + ring * 13 + response * 7).dp)
+                .border(1.dp, accent.copy(alpha = .15f - ring * .032f), CircleShape))
+        }
+        if (person.photoUri.isNullOrBlank()) {
+            Box(Modifier.size(diameter).background(Brush.linearGradient(listOf(
+                if (waiting) Color(0xFF92B3EC) else Color(0xFF39B8AC), accent, accent.copy(alpha = .95f)
+            )), CircleShape), contentAlignment = Alignment.Center) {
+                val initials = person.displayName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    .take(2).joinToString("") { it.take(1) }.uppercase()
+                if (initials.isBlank() || person.displayName == person.phoneNumber) {
+                    Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(diameter / 2))
+                } else Text(initials, color = Color.White, style = RelayTextTokens.displayLg, maxLines = 1)
+            }
+        } else RelayAvatar(photoUri = person.photoUri, name = person.displayName, size = diameter)
+    }
+    Text(person.displayName.ifBlank { person.phoneNumber }, style = RelayTextTokens.displayLgMobile, textAlign = TextAlign.Center,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val subtitle = listOfNotNull(person.phoneNumber.takeIf { person.displayName.isNotBlank() && it != person.displayName },
+        person.numberLabel, extra).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    if (subtitle.isNotBlank()) Text(subtitle, style = RelayTextTokens.bodyLg,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun JarvisCallButton(label: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = Color.White, shadowElevation = 1.dp) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            JarvisOrb(32.dp)
+            Text(label, style = RelayTextTokens.titleMd, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun CallAction(label: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(68.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(28.dp), tint = Color.White)
+        }
+        Text(label, style = RelayTextTokens.labelLg)
+    }
+}
+
+@Composable
+private fun WaitingCallContent(
+    model: RelayCallUiModel, waiting: CallParticipantSummary,
+    accept: () -> Unit, decline: () -> Unit,
+) {
+    CallStage(Color(0xFFE0ECF9), waiting.wallpaper) {
+        Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(20.dp)).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RelayAvatar(model.primaryParticipant.photoUri, model.primaryParticipant.displayName)
+            Column(Modifier.weight(1f)) {
+                Text(model.primaryParticipant.displayName, style = RelayTextTokens.titleMd)
+                Text("On this call", style = RelayTextTokens.bodyMd)
+            }
+            Text(model.durationText, style = RelayTextTokens.monoMd)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Call waiting", style = RelayTextTokens.titleLg)
+            CallIdentity(waiting, 112.dp, waiting = true)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (model.canHold) Text("Answering puts ${model.primaryParticipant.displayName} on hold.", style = RelayTextTokens.bodyMd)
+            Button(onClick = accept, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                Text(if (model.canHold) "Hold & answer" else "Answer", style = RelayTextTokens.titleMd)
+            }
+            TextButton(onClick = decline, modifier = Modifier.fillMaxWidth().background(Color.White, CircleShape)) {
+                Text("Decline", color = MaterialTheme.colorScheme.error, style = RelayTextTokens.titleMd)
             }
         }
     }
@@ -1260,568 +1094,141 @@ private fun OngoingCallContent(
     onMergeCalls: () -> Unit,
     onEndHeldCall: () -> Unit,
     onManageConference: () -> Unit,
-    onAcceptWaitingCall: () -> Unit,
-    onDeclineWaitingCall: () -> Unit,
+    onMinimize: () -> Unit,
+    onGiveToJarvis: () -> Unit,
     onToggleRecording: () -> Unit,
     onEndCall: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .relayTopBarInsets()
-            .navigationBarsPadding()
-            .padding(horizontal = RelayDimens.pageMargin)
-            .padding(top = 32.dp, bottom = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
+    val audioLabel = when (model.audioState.activeRoute) {
+        AudioRoute.SPEAKER -> "Speaker"
+        AudioRoute.BLUETOOTH -> "Bluetooth"
+        AudioRoute.WIRED_HEADSET -> "Headset"
+        AudioRoute.EARPIECE, AudioRoute.WIRED_OR_EARPIECE -> "Speaker"
+    }
+    val audioIcon = when (model.audioState.activeRoute) {
+        AudioRoute.SPEAKER -> Icons.AutoMirrored.Outlined.VolumeUp
+        AudioRoute.BLUETOOTH -> Icons.Outlined.BluetoothAudio
+        AudioRoute.WIRED_HEADSET -> Icons.Outlined.Headset
+        AudioRoute.EARPIECE, AudioRoute.WIRED_OR_EARPIECE -> Icons.AutoMirrored.Outlined.VolumeUp
+    }
+    val audioActive = model.audioState.activeRoute == AudioRoute.SPEAKER ||
+        model.audioState.activeRoute == AudioRoute.BLUETOOTH
+
+    val rec = model.recordingState
+    val recording = rec is CallRecordingManager.State.Recording
+    val ready = !model.isEnded
+    CallViewport(
+        Color(0xFFDDF5F2),
+        if (model.isConference) null else model.primaryParticipant.wallpaper,
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        // Top Live Call Status Pill + Optional Multi-Call / Recording Banners
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                shadowElevation = 1.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val dotColor = when {
-                        model.isEnded -> MaterialTheme.colorScheme.error
-                        model.isOnHold -> MaterialTheme.colorScheme.tertiary
-                        else -> RelayTheme.colors.success
+        val compact = maxHeight < 650.dp
+        val landscape = maxHeight < 430.dp && maxWidth > 510.dp
+        val viewport = maxHeight
+        val top: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                FilledTonalIconButton(onClick = onMinimize) { Icon(Icons.Outlined.KeyboardArrowDown, "Minimise call") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (model.connected && !model.isOnHold) model.durationText else model.statusText,
+                        style = RelayTextTokens.titleLg, color = MaterialTheme.colorScheme.primary)
+                    if (rec is CallRecordingManager.State.Recording) {
+                        val elapsed = ((android.os.SystemClock.elapsedRealtime() - rec.startedAtElapsed) / 1000L).coerceAtLeast(0)
+                        Text(String.format(Locale.US, "Recording %02d:%02d", elapsed / 60, elapsed % 60),
+                            style = RelayTextTokens.monoSm, color = MaterialTheme.colorScheme.error)
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = model.statusText,
-                        style = RelayTextTokens.labelMd,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text("•", color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = model.durationText,
-                        style = RelayTextTokens.monoMd,
-                        color = dotColor,
-                    )
+                }
+                FilledTonalIconButton(onClick = onRelayAiClick, enabled = ready) {
+                    Icon(if (captionsActive) Icons.Outlined.ClosedCaption else Icons.Outlined.MoreHoriz, "Captions and call options")
                 }
             }
-
-            if (model.recordingState is CallRecordingManager.State.Recording) {
-                var ticker by remember { mutableLongStateOf(0L) }
-                LaunchedEffect(model.recordingState) {
-                    while (true) {
-                        delay(1000L)
-                        ticker++
-                    }
+        }
+        val identity: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 9.dp)) {
+                CallIdentity(model.primaryParticipant, if (compact) 78.dp else 112.dp, model.activeSimLabel,
+                    if (model.showCallHeartbeat && model.connected && model.hasLiveAudioLevel) model.callAudioLevel else 0f)
+                if (model.canManageConference && model.isConference) {
+                    TextButton(onClick = onManageConference) { Text("Manage conference") }
                 }
-                val total = remember(ticker, model.recordingState.startedAtElapsed) {
-                    ((android.os.SystemClock.elapsedRealtime() - model.recordingState.startedAtElapsed) / 1000L).coerceAtLeast(0L)
-                }
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.errorContainer) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.FiberManualRecord,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(10.dp),
-                        )
-                        Text(
-                            text = "REC " + String.format(Locale.US, "%02d:%02d", total / 60, total % 60),
-                            style = RelayTextTokens.monoSm,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            }
-
-            // Call-waiting banner
-            AnimatedVisibility(visible = model.waitingParticipant != null) {
-                model.waitingParticipant?.let { waiting ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = RelayTheme.colors.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            RelayAvatar(photoUri = waiting.photoUri, name = waiting.displayName, size = 38.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Incoming call · ${waiting.displayName}",
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (waiting.phoneNumber.isNotBlank() && waiting.phoneNumber != waiting.displayName) {
-                                    Text(
-                                        text = waiting.phoneNumber,
-                                        style = RelayTextTokens.monoSm,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = onDeclineWaitingCall,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.CallEnd, contentDescription = "Decline waiting call", tint = MaterialTheme.colorScheme.onError, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            Surface(
-                                onClick = onAcceptWaitingCall,
-                                shape = CircleShape,
-                                color = RelayTheme.colors.success,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.Call, contentDescription = "Hold & answer", tint = RelayTheme.colors.onSuccess, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Held-call bar
-            AnimatedVisibility(visible = model.heldParticipant != null) {
                 model.heldParticipant?.let { held ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Pause,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "On hold: ${held.displayName}",
-                                style = RelayTextTokens.bodyMd,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (model.canSwap) {
-                                Text(
-                                    text = "Swap",
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(role = Role.Button, onClick = onSwapCalls)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
-                            }
-                            if (model.canMerge) {
-                                Text(
-                                    text = "Merge",
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(role = Role.Button, onClick = onMergeCalls)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
-                            }
-                            Text(
-                                text = "End",
-                                style = RelayTextTokens.labelMd,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(role = Role.Button, onClick = onEndHeldCall)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
+                    PilotGroup {
+                        Text("On hold · ${held.displayName}", Modifier.padding(start = 14.dp, top = 10.dp),
+                            style = RelayTextTokens.titleMd)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            if (model.canSwap) TextButton(onClick = onSwapCalls) { Text("Swap") }
+                            if (model.canMerge) TextButton(onClick = onMergeCalls) { Text("Merge") }
+                            TextButton(onClick = onEndHeldCall) { Text("End held call", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
+                if (model.connected && !model.isOnHold && !model.isConference && model.heldParticipant == null) {
+                    JarvisCallButton("Let Jarvis take over", onGiveToJarvis)
+                }
             }
-
-            if (model.isConference && model.canManageConference) {
-                Surface(
-                    onClick = onManageConference,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Group,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Manage conference",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+        }
+        val controls: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    OngoingControlTile(if (model.audioState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                        if (model.audioState.isMuted) "Unmute" else "Mute", model.audioState.isMuted, ready, onToggleMute, Modifier.weight(1f))
+                    OngoingControlTile(Icons.Outlined.Dialpad, "Keypad", false, ready, onOpenKeypad, Modifier.weight(1f))
+                    OngoingControlTile(audioIcon, audioLabel, audioActive, ready, onAudioTileClick, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    OngoingControlTile(Icons.Outlined.PersonAdd, "Add call", false, ready && model.canAddCall,
+                        onAddCall, Modifier.weight(1f))
+                    when {
+                        model.heldParticipant != null && model.canMerge -> OngoingControlTile(
+                            Icons.AutoMirrored.Outlined.CallMerge, "Merge", false, ready, onMergeCalls, Modifier.weight(1f))
+                        model.heldParticipant != null && model.canSwap -> OngoingControlTile(
+                            Icons.Outlined.SwapCalls, "Swap", false, ready, onSwapCalls, Modifier.weight(1f))
+                        else -> OngoingControlTile(if (model.isOnHold) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            if (model.isOnHold) "Resume" else "Hold", model.isOnHold, ready && model.canHold, onToggleHold, Modifier.weight(1f))
+                    }
+                    if (model.showRecordButton) {
+                        val label = when (rec) {
+                            CallRecordingManager.State.Idle -> "Record"
+                            CallRecordingManager.State.Starting -> "Starting…"
+                            CallRecordingManager.State.Stopping -> "Stopping…"
+                            is CallRecordingManager.State.Recording -> "Stop recording"
+                        }
+                        OngoingControlTile(if (recording) Icons.Outlined.Stop else Icons.Outlined.RadioButtonChecked,
+                            label, recording, ready && (recording || rec == CallRecordingManager.State.Idle),
+                            onToggleRecording, Modifier.weight(1f))
+                    } else {
+                        OngoingControlTile(Icons.Outlined.ClosedCaption, "Captions", captionsActive, ready, onRelayAiClick, Modifier.weight(1f))
                     }
                 }
             }
         }
-
-        // Centered Caller Stage (3-ring volume-reactive heartbeat halo + 112dp avatar + HD Voice pill)
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            OngoingCallHeartbeatAvatar(
-                photoUri = model.primaryParticipant.photoUri,
-                displayName = model.primaryParticipant.displayName,
-                heartbeatEnabled = model.showCallHeartbeat,
-                isCallActive = !model.isEnded && !model.isOnHold,
-                isMuted = model.audioState.isMuted,
-                liveAudioLevel = model.callAudioLevel,
-                volumeFraction = model.callVolumeFraction,
-                hasLiveAudioLevel = model.hasLiveAudioLevel,
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = model.primaryParticipant.displayName,
-                    style = RelayTextTokens.displayLgMobile,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (model.primaryParticipant.phoneNumber.isNotBlank() &&
-                    model.primaryParticipant.phoneNumber != model.primaryParticipant.displayName
-                ) {
-                    val subtitle = if (model.primaryParticipant.numberLabel.isNotBlank()) {
-                        "${model.primaryParticipant.phoneNumber} • ${model.primaryParticipant.numberLabel}"
-                    } else {
-                        model.primaryParticipant.phoneNumber
-                    }
-                    Text(
-                        text = subtitle,
-                        style = RelayTextTokens.monoMd,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                // Voice quality pill (subtle dot indicator, no green wave icon)
-                Surface(
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier.padding(top = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (model.isEnded || model.isOnHold) {
-                                        MaterialTheme.colorScheme.outline
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                ),
-                        )
-                        val voiceLabel = buildString {
-                            append("HD Voice")
-                            if (!model.activeSimLabel.isNullOrBlank()) {
-                                append(" • ${model.activeSimLabel}")
-                            } else if (model.isOnHold) {
-                                append(" • On hold")
-                            } else {
-                                append(" • Active")
-                            }
-                        }
-                        Text(
-                            text = voiceLabel,
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+        val endButton: @Composable () -> Unit = {
+            FilledIconButton(
+                onClick = onEndCall, enabled = ready,
+                modifier = Modifier.padding(vertical = 6.dp).size(if (compact) 60.dp else 68.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFE63847), contentColor = Color.White),
+            ) { Icon(Icons.Outlined.CallEnd, "End call", Modifier.size(28.dp)) }
         }
-
-        // Manual Call Controls (3x2 Grid) + Full-Width End Call Button (ongoing_call/code.html lines 205-263)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            val audioLabel = when (model.audioState.activeRoute) {
-                AudioRoute.SPEAKER -> "Speaker"
-                AudioRoute.BLUETOOTH -> "Bluetooth"
-                AudioRoute.WIRED_HEADSET -> "Headset"
-                AudioRoute.EARPIECE, AudioRoute.WIRED_OR_EARPIECE -> "Speaker"
-            }
-            val audioIcon = when (model.audioState.activeRoute) {
-                AudioRoute.SPEAKER -> Icons.AutoMirrored.Outlined.VolumeUp
-                AudioRoute.BLUETOOTH -> Icons.Outlined.BluetoothAudio
-                AudioRoute.WIRED_HEADSET -> Icons.Outlined.Headset
-                AudioRoute.EARPIECE, AudioRoute.WIRED_OR_EARPIECE -> Icons.AutoMirrored.Outlined.VolumeUp
-            }
-            val audioActive = model.audioState.activeRoute == AudioRoute.SPEAKER ||
-                model.audioState.activeRoute == AudioRoute.BLUETOOTH
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OngoingControlTile(
-                        icon = if (model.audioState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                        label = if (model.audioState.isMuted) "Unmute" else "Mute",
-                        selected = model.audioState.isMuted,
-                        enabled = !model.isEnded,
-                        onClick = onToggleMute,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    OngoingControlTile(
-                        icon = Icons.Outlined.Dialpad,
-                        label = "Keypad",
-                        selected = false,
-                        enabled = !model.isEnded,
-                        onClick = onOpenKeypad,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    OngoingControlTile(
-                        icon = audioIcon,
-                        label = audioLabel,
-                        selected = audioActive,
-                        enabled = !model.isEnded,
-                        onClick = onAudioTileClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OngoingControlTile(
-                        icon = Icons.Outlined.PersonAdd,
-                        label = "Add call",
-                        selected = false,
-                        enabled = !model.isEnded && model.canAddCall,
-                        onClick = onAddCall,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    if (model.heldParticipant != null && model.canMerge) {
-                        OngoingControlTile(
-                            icon = Icons.AutoMirrored.Outlined.CallMerge,
-                            label = "Merge",
-                            selected = false,
-                            enabled = !model.isEnded,
-                            onClick = onMergeCalls,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                    } else if (model.heldParticipant != null && model.canSwap) {
-                        OngoingControlTile(
-                            icon = Icons.Outlined.SwapCalls,
-                            label = "Swap",
-                            selected = false,
-                            enabled = !model.isEnded,
-                            onClick = onSwapCalls,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                    } else {
-                        OngoingControlTile(
-                            icon = if (model.isOnHold) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                            label = if (model.isOnHold) "Resume" else "Hold",
-                            selected = model.isOnHold,
-                            enabled = !model.isEnded && model.canHold,
-                            onClick = onToggleHold,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                    }
-
-                    // 6th Tile: AI (single crisp label matching the other grid buttons)
-                    Surface(
-                        onClick = onRelayAiClick,
-                        enabled = !model.isEnded,
-                        shape = RoundedCornerShape(22.dp),
-                        color = if (captionsActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .alpha(if (model.isEnded) 0.45f else 1f)
-                            .semantics { selected = captionsActive },
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp, vertical = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (captionsActive) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.size(26.dp),
-                            )
-                            Text(
-                                text = "Jarvis",
-                                style = RelayTextTokens.labelMd,
-                                color = if (captionsActive) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
+        if (landscape) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { top(); identity() }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
+                    endButton()
                 }
             }
-
-            if (model.showRecordButton && !model.isEnded) {
-                val isRecording = model.recordingState is CallRecordingManager.State.Recording
-                val isBusy = model.recordingState is CallRecordingManager.State.Starting ||
-                    model.recordingState is CallRecordingManager.State.Stopping
-                Surface(
-                    onClick = onToggleRecording,
-                    enabled = !isBusy,
-                    shape = CircleShape,
-                    color = if (isRecording) MaterialTheme.colorScheme.error else RelayTheme.colors.surfaceContainerLow,
-                    modifier = Modifier.alpha(if (isBusy) 0.6f else 1f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isRecording) Icons.Outlined.Stop else Icons.Outlined.RadioButtonChecked,
-                            contentDescription = null,
-                            tint = if (isRecording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = when (model.recordingState) {
-                                CallRecordingManager.State.Idle -> "Record call"
-                                CallRecordingManager.State.Starting -> "Starting recorder..."
-                                CallRecordingManager.State.Stopping -> "Stopping..."
-                                is CallRecordingManager.State.Recording -> "Stop recording"
-                            },
-                            style = RelayTextTokens.labelMd,
-                            color = if (isRecording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+        } else {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                top()
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .heightIn(min = (viewport - if (compact) 124.dp else 136.dp).coerceAtLeast(0.dp)),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    identity()
+                    controls()
                 }
-            }
-
-            // Full-Width Red Pill End Call Button (ongoing_call/code.html lines 258-261)
-            Surface(
-                onClick = onEndCall,
-                enabled = !model.isEnded,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.error,
-                shadowElevation = 4.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .alpha(if (model.isEnded) 0.5f else 1f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CallEnd,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "End call",
-                        style = RelayTextTokens.labelLg,
-                        color = MaterialTheme.colorScheme.onError,
-                    )
-                }
+                endButton()
             }
         }
     }
@@ -1836,95 +1243,17 @@ private fun OngoingControlTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(22.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLow,
-        modifier = modifier
-            .alpha(if (enabled) 1f else 0.45f)
-            .semantics { this.selected = selected },
+    Column(
+        modifier.alpha(if (enabled) 1f else .45f).clip(RoundedCornerShape(20.dp))
+            .semantics { this.selected = selected }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(26.dp),
-            )
-            Text(
-                text = label,
-                style = RelayTextTokens.labelMd,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-            )
+        Box(Modifier.size(58.dp).background(if (selected) MaterialTheme.colorScheme.primary else Color.White, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(25.dp), tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
         }
-    }
-}
-
-@Composable
-private fun OngoingCallHeartbeatAvatar(
-    photoUri: String?,
-    displayName: String,
-    @Suppress("UNUSED_PARAMETER") heartbeatEnabled: Boolean,
-    @Suppress("UNUSED_PARAMETER") isCallActive: Boolean,
-    @Suppress("UNUSED_PARAMETER") isMuted: Boolean,
-    @Suppress("UNUSED_PARAMETER") liveAudioLevel: Float,
-    @Suppress("UNUSED_PARAMETER") volumeFraction: Float,
-    @Suppress("UNUSED_PARAMETER") hasLiveAudioLevel: Boolean,
-) {
-    Box(
-        modifier = Modifier
-            .size(128.dp)
-            .semantics { contentDescription = "Caller avatar" },
-        contentAlignment = Alignment.Center,
-    ) {
-        RelayAvatar(
-            photoUri = photoUri,
-            name = displayName,
-            size = 128.dp,
-            borderColor = null,
-        )
-    }
-}
-
-@Composable
-private fun RelayWaveformBars(
-    barColor: Color,
-    barHeightsDp: List<Float>,
-    barOpacities: List<Float>,
-    heightDp: Int,
-) {
-    Canvas(
-        modifier = Modifier
-            .width(160.dp)
-            .height(heightDp.dp),
-    ) {
-        val barWidthPx = 3.dp.toPx()
-        val cornerPx = 1.5.dp.toPx()
-        val stepPx = 10.dp.toPx()
-        val totalSpanPx = ((barHeightsDp.size - 1).coerceAtLeast(0) * stepPx) + barWidthPx
-        val startOffsetPx = ((size.width - totalSpanPx) / 2f).coerceAtLeast(0f)
-        val totalHeightPx = size.height
-
-        barHeightsDp.forEachIndexed { index, hDp ->
-            val hPx = hDp.dp.toPx()
-            val x = startOffsetPx + index * stepPx
-            val y = (totalHeightPx - hPx) / 2f
-            val alpha = barOpacities.getOrElse(index) { 1f }
-            drawRoundRect(
-                color = barColor.copy(alpha = barColor.alpha * alpha),
-                topLeft = Offset(x, y),
-                size = Size(barWidthPx, hPx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-            )
-        }
+        Text(label, style = RelayTextTokens.labelLg, textAlign = TextAlign.Center)
     }
 }

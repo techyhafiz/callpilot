@@ -1,5 +1,12 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import com.callpilot.phone.ui.components.*
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -138,7 +145,7 @@ fun AiHandlingCallView(
     selfCallMissingPermissionsCount: Int = 0,
     callerGroups: List<AiCallerGroup> = emptyList(),
     assistantName: String = "Jarvis",
-    voiceDisplayName: String = "Charon (In-Call Default)",
+    voiceDisplayName: String = "Calm",
     onSendSelfCallChat: (String) -> Unit = {},
     onRequestAllPermissions: () -> Unit = {},
     onOpenTraining: () -> Unit = {},
@@ -148,8 +155,8 @@ fun AiHandlingCallView(
     onTeachMessage: (JarvisChatMessage) -> Unit = {},
     onCopyMessage: (String) -> Unit = {},
     onExitSelfCall: (() -> Unit)? = null,
+    onMinimize: () -> Unit = {},
 ) {
-    var whisperDraft by remember { mutableStateOf("") }
     var chatDraft by remember { mutableStateOf("") }
     var slashMenuOpen by remember { mutableStateOf(false) }
     var showEngineToggles by remember { mutableStateOf(false) }
@@ -181,7 +188,7 @@ fun AiHandlingCallView(
         selfCallMessages.size,
         selfCallChatBusy,
     ) {
-        val count = if (isSelfCall) mergedSelfCallFeed.size else aiState.transcript.size
+        val count = mergedSelfCallFeed.size
         if (count > 0) {
             listState.animateScrollToItem(count - 1)
         }
@@ -197,6 +204,9 @@ fun AiHandlingCallView(
                 onDeclineHandoff = onDeclineHandoff,
                 onEndCall = onEndCall,
             )
+        } else if (!isSelfCall) {
+            JarvisPhoneCall(participant, durationText, aiState, indicState, onMinimize, onTakeOverCall, onEndCall,
+                onSendWhisper, onToggleGroqRescue, onToggleIndicHindi)
         } else {
             Column(
                 modifier = Modifier
@@ -575,30 +585,6 @@ fun AiHandlingCallView(
                         JarvisTypingBubble(assistantName = assistantName)
                     }
                 }
-            } else {
-                if (aiState.transcript.isEmpty()) {
-                    item(key = "empty") {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = if (aiState.isOutboundDialing) {
-                                    "Dialing ${participant.displayName} — AI will speak as soon as they answer..."
-                                } else {
-                                    "Listening to caller & preparing AI greeting..."
-                                },
-                                style = RelayTextTokens.bodyMd,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        }
-                    }
-                }
-                items(aiState.transcript, key = { it.id }) { entry ->
-                    TranscriptBubble(entry)
-                }
             }
         }
 
@@ -653,100 +639,6 @@ fun AiHandlingCallView(
                         showSlashButton = true,
                         onToggleSlashMenu = { slashMenuOpen = !slashMenuOpen },
                     )
-                } else {
-                    // Quick whisper chips (External PSTN Call Screening Only)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "More formal" to "Switch to a more polite, respectful formal tone using Aap/Ji or respectful English right now.",
-                            "Switch to Hindi" to "Reply naturally in polite conversational Hindi / Hinglish from this turn onward.",
-                            "Switch to English" to "Reply in crisp, natural English from this turn onward.",
-                            "Wrap up now" to "Politely wrap up the conversation now and hang up cleanly.",
-                            "Ask to repeat digits" to "Ask them to slowly repeat the code or digits clearly.",
-                            "Take a message" to "Take their name and key details politely and save a message for $ownerFirst.",
-                            "Call back later" to "Tell them $ownerFirst will call them back shortly.",
-                        ).forEach { (chipLabel, prompt) ->
-                            Surface(
-                                onClick = { onSendWhisper(prompt) },
-                                shape = CircleShape,
-                                color = RelayTheme.colors.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                Text(
-                                    text = chipLabel,
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // Private Whisper Input Pill (External PSTN Call Screening Only)
-                    Surface(
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (whisperDraft.isEmpty()) {
-                                    Text(
-                                        text = "Whisper instruction to AI...",
-                                        style = RelayTextTokens.bodyMd,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = whisperDraft,
-                                    onValueChange = { whisperDraft = it },
-                                    singleLine = true,
-                                    textStyle = RelayTextTokens.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    if (whisperDraft.isNotBlank()) {
-                                        onSendWhisper(whisperDraft)
-                                        whisperDraft = ""
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ArrowUpward,
-                                        contentDescription = "Send whisper",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // Take Over Call / Self-Call Controls + End Call
@@ -826,60 +718,6 @@ fun AiHandlingCallView(
                             )
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = onTakeOverCall,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PhoneInTalk,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Take Over Call",
-                                style = RelayTextTokens.labelLg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Button(
-                            onClick = onEndCall,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CallEnd,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "End Call",
-                                style = RelayTextTokens.labelLg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -897,217 +735,166 @@ private fun AiHandoffTakeoverOverlay(
     onDeclineHandoff: () -> Unit,
     onEndCall: () -> Unit,
 ) {
-    val pulse by rememberInfiniteTransition(label = "handoff_ring").animateFloat(
-        initialValue = 1f,
-        targetValue = 1.16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(750),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "handoff_scale",
-    )
-    val lastCallerLine = remember(aiState.transcript) {
-        aiState.transcript.lastOrNull { it.speaker == TranscriptSpeaker.CALLER }?.text
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .relayTopBarInsets()
-            .navigationBarsPadding()
-            .padding(horizontal = RelayDimens.pageMargin, vertical = 24.dp),
+    val caller = aiState.handoffCallerLabel?.takeIf { it.isNotBlank() } ?: participant.displayName
+    val quote = aiState.transcript.lastOrNull { it.speaker == TranscriptSpeaker.CALLER }?.text
+    Column(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE6D5), Color(0xFFFFF8F3))))
+            .relayTopBarInsets().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.NotificationsActive,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Urgent Handoff • ${aiState.activePreset.label} mode",
-                        style = RelayTextTokens.labelMd,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier.size(164.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(144.dp)
-                            .graphicsLayer {
-                                scaleX = pulse
-                                scaleY = pulse
-                            }
-                            .clip(CircleShape)
-                            .background(RelayTheme.colors.successContainer.copy(alpha = 0.7f))
-                            .border(2.dp, RelayTheme.colors.success.copy(alpha = 0.45f), CircleShape),
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLowest,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(112.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            RelayAvatar(
-                                photoUri = participant.photoUri,
-                                name = participant.displayName,
-                                size = 104.dp,
-                                borderColor = null,
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = aiState.handoffCallerLabel?.takeIf { it.isNotBlank() } ?: participant.displayName,
-                    style = RelayTextTokens.displayLgMobile,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${participant.phoneNumber} • $durationText",
-                    style = RelayTextTokens.monoMd,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "Why AI is ringing you:",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = aiState.handoffReason ?: "Caller requested to speak with you urgently.",
-                            style = RelayTextTokens.bodyLg,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (!lastCallerLine.isNullOrBlank()) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                            Text(
-                                text = "Caller: \"$lastCallerLine\"",
-                                style = RelayTextTokens.bodySm,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = onAcceptHandoff,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RelayTheme.colors.success,
-                        contentColor = RelayTheme.colors.onSuccess,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PhoneInTalk,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Take Over Call",
-                        style = RelayTextTokens.titleMd,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onDeclineHandoff,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text(
-                            text = "Keep AI Handling",
-                            style = RelayTextTokens.labelLg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Button(
-                        onClick = onEndCall,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CallEnd,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "End Call",
-                            style = RelayTextTokens.labelLg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.NotificationsActive, null, tint = Color(0xFF95411D))
+            Text("Urgent request", Modifier.weight(1f).padding(start = 8.dp), color = Color(0xFF95411D), style = RelayTextTokens.titleMd)
+            Text(durationText, style = RelayTextTokens.monoMd)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RelayAvatar(participant.photoUri, caller, size = 98.dp)
+            Text(caller, style = RelayTextTokens.displayLgMobile, textAlign = TextAlign.Center)
+            if (participant.phoneNumber != caller) Text(participant.phoneNumber, style = RelayTextTokens.monoMd)
+            PilotGroup {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(aiState.handoffReason?.takeIf { it.isNotBlank() } ?: "The caller wants to speak to you.",
+                        style = RelayTextTokens.titleLg)
+                    if (!quote.isNullOrBlank()) {
+                        Text("$caller just said", style = RelayTextTokens.labelLg, color = Color(0xFF95411D))
+                        Text("“$quote”", style = RelayTextTokens.headlineMd)
                     }
                 }
             }
         }
+        Text("Jarvis is still on the call", style = RelayTextTokens.bodyMd)
+        Button(onClick = onAcceptHandoff, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Take over") }
+        FilledTonalButton(onClick = onDeclineHandoff, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+            Text("Keep Jarvis on the call")
+        }
+        TextButton(onClick = onEndCall) { Text("End call", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun JarvisPhoneCall(
+    participant: CallParticipantSummary,
+    duration: String,
+    state: AiCallSessionState,
+    indic: IndicModelState,
+    minimize: () -> Unit,
+    takeOver: () -> Unit,
+    endCall: () -> Unit,
+    whisper: (String) -> Unit,
+    toggleGroq: (Boolean) -> Unit,
+    toggleHindi: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val list = rememberLazyListState()
+    var draft by remember(participant.phoneNumber) { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    val owner = remember(context) { AiSettingsStore.ensureLoaded(context).ownerName }
+    val prompts = listOf(
+        "Take a message" to "Take their name and key details politely and save a message for $owner.",
+        "Call back later" to "Tell them $owner will call them back later.",
+        "More formal" to "Use respectful language and a more formal tone.",
+        "Switch to Hindi" to "Reply in natural Hindi or Hinglish.",
+        "Switch to English" to "Reply in conversational English.",
+        "Ask to repeat digits" to "Ask the caller to repeat the digits slowly.",
+        "Wrap up now" to "Politely finish the conversation and end the call.",
+    )
+    LaunchedEffect(state.transcript.size, state.transcript.lastOrNull()?.text) {
+        if (state.transcript.isNotEmpty() && !list.isScrollInProgress) {
+            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            if (last == null || last >= state.transcript.lastIndex - 1) list.animateScrollToItem(state.transcript.lastIndex)
+        }
+    }
+    Column(Modifier.fillMaxSize().callPilotBackground().relayTopBarInsets().navigationBarsPadding().imePadding()
+        .padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = minimize) { Icon(Icons.Outlined.KeyboardArrowDown, "Minimise call") }
+            RelayAvatar(participant.photoUri, participant.displayName, size = 44.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
+                Text(participant.displayName, style = RelayTextTokens.titleLg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (state.isMicMutedByAi) "Your mic is off" else "Check microphone status", style = RelayTextTokens.bodySm)
+            }
+            Text(duration, style = RelayTextTokens.monoMd)
+            IconButton(onClick = { options = true }) { Icon(Icons.Outlined.MoreHoriz, "Call audio options") }
+        }
+        Row(Modifier.fillMaxWidth().background(Color.White.copy(.8f), RoundedCornerShape(18.dp)).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            JarvisOrb(29.dp)
+            Text(
+                state.errorBanner ?: when {
+                    state.isOutboundDialing -> "Waiting for an answer…"
+                    state.isCallAudioActive -> "Jarvis is handling the call"
+                    else -> "Connecting Jarvis…"
+                },
+                style = RelayTextTokens.titleMd, color = if (state.errorBanner == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            items(state.transcript, key = { it.id }) { entry ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val name = when (entry.speaker) {
+                        TranscriptSpeaker.AI -> "Jarvis"
+                        TranscriptSpeaker.CALLER -> participant.displayName
+                        TranscriptSpeaker.WHISPER -> "You · Private"
+                        TranscriptSpeaker.SYSTEM -> "Call status"
+                    }
+                    Text(name, style = RelayTextTokens.labelLg,
+                        color = if (entry.speaker == TranscriptSpeaker.AI) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(entry.text, style = RelayTextTokens.bodyLg)
+                    if (entry.slotFlags.isNotEmpty()) Text("Verify digits · ${entry.slotFlags.joinToString()}",
+                        style = RelayTextTokens.labelMd, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            prompts.take(2).forEach { (label, instruction) ->
+                FilledTonalButton(onClick = { whisper(instruction) }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(label) }
+            }
+            FilledTonalIconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreHoriz, "More instructions") }
+        }
+        OutlinedTextField(
+            value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp),
+            placeholder = { Text("Guide Jarvis privately", style = RelayTextTokens.bodyMd) },
+            leadingIcon = { Icon(Icons.Outlined.Lock, null) }, maxLines = 2,
+            trailingIcon = {
+                FilledIconButton(enabled = draft.isNotBlank(), onClick = { whisper(draft.trim()); draft = "" }) {
+                    Icon(Icons.Outlined.ArrowUpward, "Send private instruction")
+                }
+            },
+        )
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = takeOver, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                Icon(Icons.Outlined.Call, null)
+                Text("Take over", Modifier.padding(start = 8.dp), style = RelayTextTokens.titleMd)
+            }
+            FilledIconButton(onClick = endCall, modifier = Modifier.size(54.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFE63847), contentColor = Color.White)) {
+                Icon(Icons.Outlined.CallEnd, "End call")
+            }
+        }
+    }
+    if (more) PilotSheet("Guide Jarvis", { more = false }) {
+        PilotGroup {
+            prompts.forEachIndexed { i, (label, prompt) ->
+                PilotRow(label, Icons.Outlined.AutoAwesome, divider = i != prompts.lastIndex) {
+                    more = false
+                    whisper(prompt)
+                }
+            }
+        }
+    }
+    if (options) PilotSheet("Call audio", { options = false }) {
+        Text(state.statusText, style = RelayTextTokens.bodyLg)
+        state.errorBanner?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LiveEngineToggleChip("Hinglish recognition", state.useGroqRescue, { toggleGroq(!state.useGroqRescue) })
+        IndicEngineChip(indicState = indic, useIndicHindi = state.useIndicHindi, readyLabel = "Offline Hindi",
+            installLabel = "Get offline Hindi", onToggleIndicHindi = toggleHindi,
+            onStartDownload = { IndicConformerManager.startDownload(context) })
     }
 }
 
@@ -1153,7 +940,7 @@ fun PhonexaAiInCallSheetContent(
                 }
             }
             Text(
-                text = "CallPilot AI",
+                text = "Call options",
                 style = RelayTextTokens.headlineMd,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -1180,12 +967,12 @@ fun PhonexaAiInCallSheetContent(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Live Captions & Slot Warnings",
+                        text = "Live captions",
                         style = RelayTextTokens.titleMd,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Live phone captions via CallPilot Call Bridge (flags OTP/IFSC/PIN)",
+                        text = "Show speech and highlight digits to check.",
                         style = RelayTextTokens.bodySm,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1260,7 +1047,7 @@ fun PhonexaAiInCallSheetContent(
             }
         }
 
-        // Hand Over Call to AI mid-call
+        // Let Jarvis take over mid-call
         Button(
             onClick = {
                 onHandOverToAi()
@@ -1282,7 +1069,7 @@ fun PhonexaAiInCallSheetContent(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Hand Over Call to AI",
+                text = "Let Jarvis take over",
                 style = RelayTextTokens.labelLg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

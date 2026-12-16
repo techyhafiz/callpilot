@@ -182,6 +182,7 @@ fun RelayAvatar(
     borderColor: Color? = null,
     borderWidth: Dp = 2.dp,
 ) {
+    val (fill, ink) = remember(name) { avatarColors(name) }
     val maxLetters = if (size <= 24.dp) 1 else 2
     val initials = remember(name, maxLetters) { computeAvatarInitials(name, maxLetters) }
 
@@ -189,7 +190,7 @@ fun RelayAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .background(fill)
             .then(
                 if (borderColor != null) Modifier.border(borderWidth, borderColor, CircleShape) else Modifier,
             ),
@@ -204,7 +205,7 @@ fun RelayAvatar(
                 size >= 28.dp -> RelayTextTokens.labelMd
                 else -> RelayTextTokens.labelSm.copy(fontSize = 9.sp, lineHeight = 10.sp)
             },
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = ink,
             maxLines = 1,
         )
         if (!photoUri.isNullOrBlank()) {
@@ -240,9 +241,9 @@ fun RelaySettingsIconButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(40.dp),
+        modifier = modifier.size(48.dp),
         shape = CircleShape,
-        color = RelayTheme.colors.surfaceContainerLow,
+        color = Color.White.copy(alpha = 0.85f),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -270,7 +271,7 @@ fun RelaySearchBar(
         onClick = { focusRequester.requestFocus() },
         modifier = modifier.fillMaxWidth(),
         shape = CircleShape,
-        color = if (isFocused) RelayTheme.colors.surfaceContainerLowest else RelayTheme.colors.surfaceContainerLow,
+        color = Color.White.copy(alpha = if (isFocused) 1f else 0.88f),
         border = BorderStroke(
             1.dp,
             if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
@@ -402,7 +403,7 @@ fun RelayBottomNavBar(
             ) {
                 RelayBottomNavItem(
                     label = "Home",
-                    selected = selectedTab == RelayTab.RECENT || selectedTab == RelayTab.KEYPAD,
+                    selected = selectedTab == RelayTab.RECENT,
                     selectedIcon = Icons.Filled.Home,
                     unselectedIcon = Icons.Outlined.Home,
                     onClick = { onTabSelected(RelayTab.RECENT) },
@@ -414,6 +415,14 @@ fun RelayBottomNavBar(
                     selectedIcon = Icons.Filled.People,
                     unselectedIcon = Icons.Outlined.People,
                     onClick = { onTabSelected(RelayTab.CONTACTS) },
+                    modifier = Modifier.weight(1f),
+                )
+                RelayBottomNavItem(
+                    label = "Keypad",
+                    selected = selectedTab == RelayTab.KEYPAD,
+                    selectedIcon = Icons.Filled.Dialpad,
+                    unselectedIcon = Icons.Outlined.Dialpad,
+                    onClick = { onTabSelected(RelayTab.KEYPAD) },
                     modifier = Modifier.weight(1f),
                 )
                 RelayBottomNavItem(
@@ -456,7 +465,7 @@ private fun RelayBottomNavItem(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+                .padding(horizontal = 13.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

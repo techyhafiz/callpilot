@@ -1,6 +1,8 @@
 package com.callpilot.phone.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -19,19 +21,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.callpilot.phone.R
 
-val PhonexaTitleFont = FontFamily(
-    Font(R.font.orbitron_medium, FontWeight.Normal),
-    Font(R.font.orbitron_medium, FontWeight.Medium),
-    Font(R.font.orbitron_semibold, FontWeight.SemiBold),
-    Font(R.font.orbitron_bold, FontWeight.Bold),
-)
-
 val PhonexaBodyFont = FontFamily(
     Font(R.font.exo2_regular, FontWeight.Normal),
     Font(R.font.exo2_medium, FontWeight.Medium),
     Font(R.font.exo2_semibold, FontWeight.SemiBold),
     Font(R.font.exo2_bold, FontWeight.Bold),
 )
+
+val PhonexaTitleFont = PhonexaBodyFont
 
 val PhonexaNumberFont = FontFamily(
     Font(R.font.azeret_mono_regular, FontWeight.Normal),
@@ -49,23 +46,23 @@ data class RelayExtendedColors(
     val surfaceDim: Color = Color(0xFFD8DADA),
     val surfaceBright: Color = Color(0xFFFFFFFF),
     val surfaceContainerLowest: Color = Color(0xFFFFFFFF),
-    val surfaceContainerLow: Color = Color(0xFFF2F4F4),
-    val surfaceContainer: Color = Color(0xFFECEEEE),
-    val surfaceContainerHigh: Color = Color(0xFFE6E8E8),
-    val surfaceContainerHighest: Color = Color(0xFFE1E3E3),
+    val surfaceContainerLow: Color = Color(0xFFEDF4F4),
+    val surfaceContainer: Color = Color(0xFFE5F0EF),
+    val surfaceContainerHigh: Color = Color(0xFFDAECEB),
+    val surfaceContainerHighest: Color = Color(0xFFD4E7E6),
 )
 
 val LocalRelayColors = staticCompositionLocalOf { RelayExtendedColors() }
 
 private val RelayLightColorScheme = lightColorScheme(
-    primary = Color(0xFF004349),
+    primary = Color(0xFF00494C),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF0F5C63),
+    primaryContainer = Color(0xFF006862),
     onPrimaryContainer = Color(0xFFFFFFFF),
-    secondary = Color(0xFF4B6265),
+    secondary = Color(0xFF396564),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCBE4E7),
-    onSecondaryContainer = Color(0xFF1D3437),
+    secondaryContainer = Color(0xFFDDF3F0),
+    onSecondaryContainer = Color(0xFF005B58),
     tertiary = Color(0xFF5C310E),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFFFEDE4),
@@ -74,22 +71,22 @@ private val RelayLightColorScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF93000A),
-    background = Color(0xFFF8FAFA),
-    onBackground = Color(0xFF191C1D),
-    surface = Color(0xFFF8FAFA),
-    onSurface = Color(0xFF191C1D),
-    surfaceVariant = Color(0xFFDBE4E5),
-    onSurfaceVariant = Color(0xFF3F484A),
+    background = Color(0xFFF3F6F7),
+    onBackground = Color(0xFF132629),
+    surface = Color(0xFFF3F6F7),
+    onSurface = Color(0xFF132629),
+    surfaceVariant = Color(0xFFE9F1F1),
+    onSurfaceVariant = Color(0xFF54696C),
     outline = Color(0xFF6F797A),
-    outlineVariant = Color(0xFFBFC8C9),
+    outlineVariant = Color(0xFFDAE5E5),
     inverseSurface = Color(0xFF2E3131),
     inverseOnSurface = Color(0xFFEFF1F1),
     inversePrimary = Color(0xFF90D1D9),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF2F4F4),
-    surfaceContainer = Color(0xFFECEEEE),
-    surfaceContainerHigh = Color(0xFFE6E8E8),
-    surfaceContainerHighest = Color(0xFFE1E3E3),
+    surfaceContainerLow = Color(0xFFEDF4F4),
+    surfaceContainer = Color(0xFFE5F0EF),
+    surfaceContainerHigh = Color(0xFFDAECEB),
+    surfaceContainerHighest = Color(0xFFD4E7E6),
 )
 
 private val RelayLineHeightStyle = LineHeightStyle(
@@ -127,9 +124,9 @@ object RelayTextTokens {
     val displayLgMobile = relayTextStyle(
         fontFamily = PhonexaTitleFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.25.sp,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.65).sp,
     )
     val headlineLg = relayTextStyle(
         fontFamily = PhonexaTitleFont,
@@ -217,8 +214,8 @@ object RelayTextTokens {
     val keypadDigit = relayTextStyle(
         fontFamily = PhonexaNumberFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 24.sp,
+        fontSize = 25.sp,
+        lineHeight = 28.sp,
         fontFeatureSettings = "tnum",
     )
     val monoDisplay = relayTextStyle(
@@ -273,6 +270,11 @@ fun RelayTheme(content: @Composable () -> Unit) {
         MaterialTheme(
             colorScheme = RelayLightColorScheme,
             typography = RelayMaterialTypography,
+            shapes = Shapes(
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(22.dp),
+                extraLarge = RoundedCornerShape(28.dp),
+            ),
             content = content,
         )
     }

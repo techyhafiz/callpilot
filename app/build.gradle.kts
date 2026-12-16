@@ -87,6 +87,16 @@ val downloadScrcpyServer = tasks.register<DownloadAssetTask>("downloadScrcpyServ
 }
 // --- end of scrcpy-server block ---
 
+// IndicConformerManager directly imports this runtime. Preserve the existing local
+// override, and make a fresh checkout buildable without checking a binary into Git.
+val sherpaAar = "sherpa-onnx-static-link-onnxruntime-2.0.3.aar"
+val downloadSherpa = tasks.register<DownloadAssetTask>("downloadSherpa") {
+    url.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$sherpaAar")
+    sha256.set("7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4")
+    assetName.set(sherpaAar)
+    outputDir.set(layout.buildDirectory.dir("dependencies/sherpa"))
+}
+
 val keystorePropertiesFile: File = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
@@ -253,7 +263,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("javax.net.ssl.trustStoreType", "Windows-ROOT")
+            if (System.getProperty("os.name").startsWith("Windows")) {
+                it.systemProperty("javax.net.ssl.trustStoreType", "Windows-ROOT")
+            }
+            providers.gradleProperty("robolectricRepository").orNull?.let { repository ->
+                it.systemProperty("robolectric.dependency.repo.url", repository)
+            }
             it.extensions.configure(JacocoTaskExtension::class.java) {
                 isIncludeNoLocationClasses = true
                 excludes = listOf("jdk.internal.*")
@@ -310,8 +325,10 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.80")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.80")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
-    if (file("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar").exists()) {
-        implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
+    if (file("libs/$sherpaAar").exists()) {
+        implementation(files("libs/$sherpaAar"))
+    } else {
+        implementation(files(downloadSherpa.flatMap { it.outputDir.file(sherpaAar) }).builtBy(downloadSherpa))
     }
     detektPlugins(libs.compose.detekt)
 

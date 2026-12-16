@@ -1,5 +1,11 @@
 package com.callpilot.phone.ui.main
 
+import com.callpilot.phone.ui.ai.CallerRuleOptions
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import com.callpilot.phone.ui.components.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -159,111 +165,44 @@ fun ContactsScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .relayTopBarInsets()
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(top = 14.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RelaySearchBar(
-                        query = uiState.searchQuery,
-                        onQueryChange = onSearchQueryChange,
-                        placeholder = "Search contacts & groups",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        IconButton(
-                            onClick = onAddNewContact,
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PersonAdd,
-                                contentDescription = "Add contact",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    RelaySettingsIconButton(onClick = onOpenSettings)
-                }
-
-                // Caller Group filter chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RelayFilterChip(
-                        label = "All",
-                        selected = selectedGroup == null,
-                        onClick = { selectedGroupName = null },
-                    )
-                    callerGroups.forEach { group ->
-                        val count = if (group.isBuiltInUnknown) {
-                            0
-                        } else {
-                            contactGroupLabels.values.count { list ->
-                                list.any { it.equals(group.name, ignoreCase = true) }
-                            }
-                        }
-                        RelayFilterChip(
-                            label = if (!group.isBuiltInUnknown && count > 0) "${group.name} ($count)" else group.name,
-                            selected = selectedGroup?.name.equals(group.name, ignoreCase = true),
-                            onClick = {
-                                selectedGroupName = if (selectedGroup?.name.equals(group.name, ignoreCase = true)) {
-                                    null
-                                } else {
-                                    group.name
-                                }
-                            },
-                        )
-                    }
+    var groupsOpen by remember { mutableStateOf(false) }
+    if (groupsOpen) PilotSheet("Groups", { groupsOpen = false }) {
+        PilotGroup {
+            PilotRow("All contacts", Icons.Outlined.People, selected = selectedGroup == null) {
+                selectedGroupName = null
+                groupsOpen = false
+            }
+            callerGroups.forEach { group ->
+                val count = contactGroupLabels.values.count { names -> names.any { it.equals(group.name, true) } }
+                PilotRow(group.name, Icons.Outlined.Group, if (group.isBuiltInUnknown) null else count.toString(),
+                    selected = group.id == selectedGroup?.id, divider = group != callerGroups.last()) {
+                    selectedGroupName = group.name
+                    groupsOpen = false
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
+    }
+    LaunchedEffect(selectedGroupName) { listState.scrollToItem(0) }
+    Column(modifier.fillMaxSize().callPilotBackground()) {
+        Column(Modifier.fillMaxWidth().relayTopBarInsets().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Contacts", Modifier.weight(1f), style = RelayTextTokens.displayLgMobile)
+                IconButton(onClick = onAddNewContact) { Icon(Icons.Outlined.Add, "Add contact") }
+                RelaySettingsIconButton(onClick = onOpenSettings)
+            }
+            RelaySearchBar(uiState.searchQuery, onSearchQueryChange, placeholder = "Search contacts")
+        }
         LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
-            contentPadding = PaddingValues(
-                start = RelayDimens.pageMargin,
-                end = RelayDimens.pageMargin,
-                top = 14.dp,
-                bottom = 88.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            state = listState, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 18.dp),
         ) {
             // Favorites strip on "All" view
             if (selectedGroup == null && uiState.searchQuery.isBlank() && uiState.favorites.isNotEmpty()) {
                 item(key = "contacts_favorites") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Favorites",
+                            text = if (uiState.favorites.any { it.contact.starred == 1 }) "Favourites" else "Frequent contacts",
                             style = RelayTextTokens.titleMd,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -302,6 +241,9 @@ fun ContactsScreen(
                 }
             }
 
+            item("directory") {
+                PilotHeading(selectedGroup?.name ?: "All contacts", "Groups") { groupsOpen = true }
+            }
             // Inline Group AI Policy Card when a group chip is selected
             selectedGroup?.let { group ->
                 item(key = "group_policy_${group.id}") {
@@ -376,9 +318,11 @@ fun ContactsScreen(
                     itemsIndexed(
                         items = displayedContacts,
                         key = { _, it -> "cg_${it.contact.rawId}_${it.contact.contactId}" },
-                    ) { _, item ->
+                    ) { index, item ->
                         val groupsForContact = contactGroupLabels[item.contact.rawId].orEmpty()
                         ContactsListRow(
+                            first = index == 0,
+                            last = index == displayedContacts.lastIndex,
                             item = item,
                             groupNames = groupsForContact,
                             onRowClick = {
@@ -550,89 +494,28 @@ private fun PolicyChip(text: String) {
 
 @Composable
 private fun ContactsListRow(
+    first: Boolean,
+    last: Boolean,
     item: ContactUiItem,
     groupNames: List<String>,
     onRowClick: () -> Unit,
     onCallClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onRowClick,
-        shape = RoundedCornerShape(16.dp),
-        color = RelayTheme.colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            RelayAvatar(
-                photoUri = item.contact.photoUri.takeIf { it.isNotBlank() },
-                name = item.displayName,
-                size = 44.dp,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = item.displayName,
-                    style = RelayTextTokens.titleMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.primaryNumber.isNotBlank()) {
-                    Text(
-                        text = item.primaryNumber,
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    Surface(onClick = onRowClick, shape = groupedRowShape(first, last), color = Color.White) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                RelayAvatar(item.contact.photoUri.takeIf { it.isNotBlank() }, item.displayName, size = 40.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(item.displayName, style = RelayTextTokens.titleMd, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (groupNames.isNotEmpty()) Text(groupNames.joinToString(" · "), style = RelayTextTokens.bodySm,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (groupNames.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        groupNames.take(3).forEach { gName ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    text = gName,
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
+                if (item.primaryNumber.isNotBlank()) IconButton(onClick = onCallClick) {
+                    Icon(Icons.Outlined.Call, "Call ${item.displayName}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             }
-            if (item.primaryNumber.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    IconButton(
-                        onClick = onCallClick,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Call,
-                            contentDescription = "Call ${item.displayName}",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
-            }
+            if (!last) HorizontalDivider(Modifier.padding(start = 64.dp))
         }
     }
 }
@@ -649,7 +532,6 @@ private fun EditGroupRuleSheetContent(
     val context = LocalContext.current
     var selectedPersonaId by remember(group.id) { mutableStateOf(group.assignedPersonaId) }
     var selectedLang by remember(group.id) { mutableStateOf(group.defaultLanguage) }
-    var selectedPolicyMode by remember(group.id) { mutableStateOf(AssistantMode.BUSY) }
     var modePolicies by remember(group.id) { mutableStateOf(group.modePolicies) }
     var toneTags by remember(group.id) { mutableStateOf(group.toneTags) }
     var replyLength by remember(group.id) { mutableStateOf(group.replyLength) }
@@ -686,7 +568,7 @@ private fun EditGroupRuleSheetContent(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "${group.name} AI Rules",
+                    text = "${group.name} rules",
                     style = RelayTextTokens.headlineMd,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -711,135 +593,87 @@ private fun EditGroupRuleSheetContent(
             }
         }
 
-        StudioFieldLabel("Assigned Persona")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        CallerRuleOptions(
+            inherited = "Follow answering mode",
+            modePolicies = modePolicies,
+            onPolicies = { modePolicies = it },
+            personas = personas,
+            selectedPersonaId = selectedPersonaId,
+            onPersona = { selectedPersonaId = it },
+            selectedLang = selectedLang,
+            onLanguage = { if (it != null) selectedLang = it },
+            allowDefaultLanguage = false,
         ) {
-            StudioSelectableChip(
-                label = "Global Default",
-                selected = selectedPersonaId == null,
-                onClick = { selectedPersonaId = null },
+            StudioFieldLabel("Tone")
+            StudioToneTagRows(
+                selectedTags = toneTags,
+                onToggleTag = { tag ->
+                    toneTags = if (tag in toneTags) toneTags - tag else toneTags + tag
+                },
             )
-            personas.forEach { persona ->
-                StudioSelectableChip(
-                    label = persona.name,
-                    selected = selectedPersonaId == persona.id,
-                    onClick = { selectedPersonaId = persona.id },
-                )
-            }
-        }
 
-        StudioFieldLabel("Default Call Language")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            GroupLanguage.entries.forEach { lang ->
+            StudioFieldLabel("Reply length")
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 StudioSelectableChip(
-                    label = lang.label,
-                    selected = selectedLang == lang,
-                    onClick = { selectedLang = lang },
+                    label = "Use default",
+                    selected = replyLength == null,
+                    onClick = { replyLength = null },
                 )
+                ReplyLength.entries.forEach { len ->
+                    StudioSelectableChip(
+                        label = len.label,
+                        selected = replyLength == len,
+                        onClick = { replyLength = len },
+                    )
+                }
             }
-        }
 
-        StudioFieldLabel("Call Action by Assistant Mode")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            AssistantMode.entries.filter { it != AssistantMode.OFF }.forEach { mode ->
+            StudioFieldLabel("How Jarvis introduces itself")
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 StudioSelectableChip(
-                    label = mode.label,
-                    selected = selectedPolicyMode == mode,
-                    onClick = { selectedPolicyMode = mode },
+                    label = "Use default",
+                    selected = aiDisclosure == null,
+                    onClick = { aiDisclosure = null },
                 )
+                AiDisclosureMode.entries.forEach { disc ->
+                    StudioSelectableChip(
+                        label = disc.label,
+                        selected = aiDisclosure == disc,
+                        onClick = { aiDisclosure = disc },
+                    )
+                }
             }
-        }
-        val activeModeAction = modePolicies[selectedPolicyMode] ?: GroupCallAction.SCREEN_FIRST
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(GroupCallAction.SCREEN_FIRST, GroupCallAction.RING_DIRECTLY, GroupCallAction.MODE_DEFAULT).forEach { act ->
-                StudioSelectableChip(
-                    label = act.label,
-                    selected = activeModeAction == act,
-                    onClick = { modePolicies = modePolicies + (selectedPolicyMode to act) },
-                )
-            }
-        }
 
-        StudioFieldLabel("Tone Vibe Tags")
-        StudioToneTagRows(
-            selectedTags = toneTags,
-            onToggleTag = { tag ->
-                toneTags = if (tag in toneTags) toneTags - tag else toneTags + tag
-            },
-        )
-
-        StudioFieldLabel("Reply Length")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = replyLength == null,
-                onClick = { replyLength = null },
+            StudioFieldLabel("Instructions for ${group.name}")
+            StudioTextField(
+                value = toneInput,
+                onValueChange = { toneInput = it },
+                placeholder = "What should Jarvis know?",
+                minHeight = 70,
             )
-            ReplyLength.entries.forEach { len ->
-                StudioSelectableChip(
-                    label = len.label,
-                    selected = replyLength == len,
-                    onClick = { replyLength = len },
-                )
-            }
-        }
 
-        StudioFieldLabel("AI Identity Disclosure")
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StudioSelectableChip(
-                label = "Inherit",
-                selected = aiDisclosure == null,
-                onClick = { aiDisclosure = null },
+            StudioFieldLabel("Greeting")
+            StudioTextField(
+                value = greetingInput,
+                onValueChange = { greetingInput = it },
+                placeholder = "Leave blank for adaptive greeting",
+                minHeight = 46,
             )
-            AiDisclosureMode.entries.forEach { disc ->
-                StudioSelectableChip(
-                    label = disc.label,
-                    selected = aiDisclosure == disc,
-                    onClick = { aiDisclosure = disc },
-                )
-            }
+
+            StudioFieldLabel("Things to avoid, separated by commas")
+            StudioTextField(
+                value = avoidInput,
+                onValueChange = { avoidInput = it },
+                placeholder = "e.g. Never use yaar or bro",
+                minHeight = 44,
+            )
         }
-
-        StudioFieldLabel("Tone & Speaking Style for ${group.name}")
-        StudioTextField(
-            value = toneInput,
-            onValueChange = { toneInput = it },
-            placeholder = "Describe tone, formality, or gatekeeper rules...",
-            minHeight = 70,
-        )
-
-        StudioFieldLabel("Custom Opening Greeting (Optional)")
-        StudioTextField(
-            value = greetingInput,
-            onValueChange = { greetingInput = it },
-            placeholder = "Leave blank for adaptive greeting",
-            minHeight = 46,
-        )
-
-        StudioFieldLabel("Never-Say / Avoid Rules (comma-separated)")
-        StudioTextField(
-            value = avoidInput,
-            onValueChange = { avoidInput = it },
-            placeholder = "e.g. Never use yaar or bro",
-            minHeight = 44,
-        )
 
         RelayAdaptiveButtonRow(
             horizontalSpacing = 8.dp,
@@ -849,11 +683,11 @@ private fun EditGroupRuleSheetContent(
                 onClick = {
                     val json = AiVaultStore.exportGroupPresetJson(group, ownerName)
                     copyToClipboard(context, "CallPilot Group ${group.name}", json)
-                    presetFeedback = "Copied sanitized '${group.name}' JSON preset (no member phone numbers)"
+                    presetFeedback = "Copied ${group.name} rules without phone numbers"
                 },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Text("Share JSON", maxLines = 1, softWrap = false)
+                Text("Copy rules", maxLines = 1, softWrap = false)
             }
             TextButton(
                 onClick = {
@@ -865,7 +699,7 @@ private fun EditGroupRuleSheetContent(
                 },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Text("Import JSON", maxLines = 1, softWrap = false)
+                Text("Import rules", maxLines = 1, softWrap = false)
             }
         }
 
@@ -919,7 +753,7 @@ private fun EditGroupRuleSheetContent(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
-                Text("Save Rule", style = RelayTextTokens.labelLg, maxLines = 1, softWrap = false)
+                Text("Save rules", style = RelayTextTokens.labelLg, maxLines = 1, softWrap = false)
             }
         }
     }

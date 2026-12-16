@@ -1,5 +1,12 @@
 package com.callpilot.phone.activities
 
+import com.callpilot.phone.ui.contacts.ContactProfile
+import com.callpilot.phone.ui.contacts.ContactProfileScreen
+import com.callpilot.phone.ui.contacts.ProfileAction
+import com.callpilot.phone.ui.contacts.ProfilePhone
+import com.callpilot.phone.extensions.startCallIntent
+import com.callpilot.phone.ai.AiCallSessionManager
+import com.callpilot.phone.ai.ModeScheduleManager
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -19,8 +26,6 @@ import android.provider.MediaStore
 import android.telecom.VideoProfile
 import android.util.TypedValue
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -31,7 +36,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
-import com.bumptech.glide.Glide
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import java.io.File
@@ -53,15 +57,12 @@ import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
-import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import com.callpilot.phone.R
 import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.ResolvedCallProfile
 import com.callpilot.phone.databinding.ActivityContactDetailsBinding
-import com.callpilot.phone.databinding.ItemContactPhoneNumberBinding
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.extensions.getFormattedContactName
 import com.callpilot.phone.extensions.startCallWithConfirmationCheck
@@ -107,6 +108,7 @@ class ContactDetailsActivity : SimpleActivity() {
     private var contactSelectedCategories: List<String> = emptyList()
     private var currentPhotoUriString: String = ""
 
+    private var profile by mutableStateOf<ContactProfile?>(null)
     private var editorState by mutableStateOf<ContactEditorState?>(null)
     private var aiPersonaProfileState by mutableStateOf<ResolvedCallProfile?>(null)
     private var editorInitialAccountIndex: Int = 0
@@ -200,92 +202,7 @@ class ContactDetailsActivity : SimpleActivity() {
             }
         }
 
-        binding.apply {
-            setupEdgeToEdge(padBottomSystem = listOf(contactDetailsScrollView))
-            setupMaterialScrollListener(contactDetailsScrollView, contactDetailsAppbar)
-        }
-
-        val bgColor = getNovaBackgroundColor()
-        binding.contactDetailsCoordinator.setBackgroundColor(bgColor)
-        binding.contactDetailsAppbar.setBackgroundColor(bgColor)
-        binding.contactDetailsToolbar.setBackgroundColor(bgColor)
-        binding.contactDetailsScrollView.setBackgroundColor(Color.TRANSPARENT)
-
-        val accentColor = getNovaAccentColor()
-        val callBtnBgColor = accentColor.adjustForContrast(bgColor)
-        binding.callActionIcon.backgroundTintList = ColorStateList.valueOf(callBtnBgColor)
-        binding.callActionIcon.applyColorFilter(callBtnBgColor.getContrastColor())
-
-        setupActions()
         setupContactEditorComposeView()
-        updateTextColors(binding.contactDetailsCoordinator)
-
-        val headerTextColor = bgColor.getContrastColor()
-        val headerSecondaryTextColor = headerTextColor.adjustAlpha(0.7f)
-        binding.contactName.setTextColor(headerTextColor)
-        binding.contactNumber.setTextColor(headerSecondaryTextColor)
-        binding.callActionText.setTextColor(headerTextColor)
-        binding.messageActionText.setTextColor(headerTextColor)
-        binding.videoCallActionText.setTextColor(headerTextColor)
-
-        val cardBgColor = resources.getColor(R.color.nova_card, theme)
-        binding.phoneNumbersCard.backgroundTintList = ColorStateList.valueOf(cardBgColor)
-        binding.socialAppsCard.backgroundTintList = ColorStateList.valueOf(cardBgColor)
-        binding.contactSettingsCard.backgroundTintList = ColorStateList.valueOf(cardBgColor)
-
-        val cardTextColor = cardBgColor.getContrastColor()
-        val cardSecondaryTextColor = cardTextColor.adjustAlpha(0.7f)
-        val cardHeaderColor = accentColor.adjustForContrast(cardBgColor)
-
-        binding.phoneNumbersTitle.setTextColor(cardHeaderColor)
-        binding.socialAppsIcon.applyColorFilter(cardHeaderColor)
-        binding.socialAppsTitle.setTextColor(cardHeaderColor)
-        binding.contactSettingsIcon.applyColorFilter(cardHeaderColor)
-        binding.contactSettingsTitle.setTextColor(cardHeaderColor)
-
-        binding.whatsappText.setTextColor(cardTextColor)
-        binding.telegramText.setTextColor(cardTextColor)
-
-        binding.editContactTitle.setTextColor(cardTextColor)
-        binding.editContactSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.editContactIcon.applyColorFilter(cardTextColor)
-
-        binding.customRingtoneTitle.setTextColor(cardTextColor)
-        binding.customRingtoneSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.customRingtoneIcon.applyColorFilter(cardTextColor)
-
-        binding.callScreenBgTitle.setTextColor(cardTextColor)
-        binding.callScreenBgSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.callScreenBgIcon.applyColorFilter(cardTextColor)
-
-        binding.shareContactTitle.setTextColor(cardTextColor)
-        binding.shareContactSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.shareContactIcon.applyColorFilter(cardTextColor)
-
-        binding.qrCodeTitle.setTextColor(cardTextColor)
-        binding.qrCodeSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.qrCodeIcon.applyColorFilter(cardTextColor)
-
-        binding.aiPersonaTitle.setTextColor(cardTextColor)
-        binding.aiPersonaSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.aiPersonaIcon.applyColorFilter(cardHeaderColor)
-
-        binding.deleteContactTitle.setTextColor(cardTextColor)
-        binding.deleteContactSubtitle.setTextColor(cardSecondaryTextColor)
-        binding.deleteContactIcon.applyColorFilter(Color.parseColor("#FF453A"))
-
-        val dividerColor = cardTextColor.adjustAlpha(0.15f)
-        binding.divider1.setBackgroundColor(dividerColor)
-        binding.divider2.setBackgroundColor(dividerColor)
-        binding.dividerBg.setBackgroundColor(dividerColor)
-        binding.divider3.setBackgroundColor(dividerColor)
-        binding.divider4.setBackgroundColor(dividerColor)
-        binding.dividerAiPersona.setBackgroundColor(dividerColor)
-
-        binding.messageActionIcon.backgroundTintList = ColorStateList.valueOf(cardBgColor)
-        binding.messageActionIcon.applyColorFilter(cardTextColor)
-        binding.videoCallActionIcon.backgroundTintList = ColorStateList.valueOf(cardBgColor)
-        binding.videoCallActionIcon.applyColorFilter(cardTextColor)
 
         if (needsAsyncResolution) {
             binding.progressIndicator.beVisible()
@@ -381,127 +298,44 @@ class ContactDetailsActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
-        setupTopAppBar(binding.contactDetailsAppbar, NavigationIcon.Arrow)
-        setupToolbarMenu()
         if (editorState == null && aiPersonaProfileState == null) {
             loadContactData()
         }
     }
 
-    private fun setupToolbarMenu() {
-        binding.contactDetailsToolbar.menu.clear()
-        binding.contactDetailsToolbar.inflateMenu(R.menu.menu_contact_details)
-        val favoriteItem = binding.contactDetailsToolbar.menu.findItem(R.id.action_favorite)
-        favoriteItem?.setIcon(if (isFavorite) R.drawable.ic_star_vector else R.drawable.ic_star_outline)
-        favoriteItem?.icon?.applyColorFilter(getProperTextColor())
-        binding.contactDetailsToolbar.menu.findItem(R.id.action_edit)?.icon?.applyColorFilter(getProperTextColor())
-
-        binding.contactDetailsToolbar.setOnMenuItemClickListener { menuItem ->
-            onOptionsItemSelected(menuItem)
+    private fun handleProfileAction(action: ProfileAction, number: String) {
+        when (action) {
+            ProfileAction.BACK -> finish()
+            ProfileAction.FAVOURITE -> toggleFavorite()
+            ProfileAction.EDIT -> showEditContactDialog()
+            ProfileAction.GROUPS -> showEditContactDialog(openGroups = true)
+            ProfileAction.CALL -> startCallWithConfirmationCheck(number, contactName)
+            ProfileAction.MESSAGE -> launchSendSMSIntent(number)
+            ProfileAction.VIDEO -> launchVideoCall(number)
+            ProfileAction.WHATSAPP -> launchWhatsApp(number)
+            ProfileAction.TELEGRAM -> launchTelegram(number)
+            ProfileAction.HISTORY -> startActivity(Intent(this, ContactFullHistoryActivity::class.java).apply {
+                putExtra(ContactCallHistoryActivity.EXTRA_PHONE_NUMBER, number)
+                putExtra(ContactCallHistoryActivity.EXTRA_NAME, contactName)
+                putExtra(ContactCallHistoryActivity.EXTRA_PHOTO_URI, currentPhotoUriString)
+            })
+            ProfileAction.RULES -> openAiPersonaEditorSheet()
+            ProfileAction.WALLPAPER -> showCallScreenBgOptions()
+            ProfileAction.RINGTONE -> pickCustomRingtone()
+            ProfileAction.SHARE -> shareContact()
+            ProfileAction.QR -> showContactQRCode()
+            ProfileAction.DELETE -> askConfirmDeleteContact()
         }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.menu_contact_details, menu)
-        val favoriteItem = menu.findItem(R.id.action_favorite)
-        favoriteItem?.setIcon(if (isFavorite) R.drawable.ic_star_vector else R.drawable.ic_star_outline)
-        favoriteItem?.icon?.applyColorFilter(getProperTextColor())
-        menu.findItem(R.id.action_edit)?.icon?.applyColorFilter(getProperTextColor())
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_favorite -> {
-                toggleFavorite()
-                return true
-            }
-            R.id.action_edit -> {
-                showEditContactDialog()
-                return true
-            }
-            R.id.action_delete -> {
-                askConfirmDeleteContact()
-                return true
-            }
-        }
-        return super.onOptionsItemSelected(item)
-    }
-
-    private fun setupActions() {
-        binding.apply {
-            callAction.setOnClickListener {
-                val primaryNumber = phoneNumbersList.firstOrNull()?.number ?: ""
-                if (primaryNumber.isNotEmpty()) {
-                    startCallWithConfirmationCheck(primaryNumber, this@ContactDetailsActivity.contactName)
-                } else {
-                    toast(R.string.no_phone_number_found)
-                }
-            }
-
-            messageAction.setOnClickListener {
-                val primaryNumber = phoneNumbersList.firstOrNull()?.number ?: ""
-                if (primaryNumber.isNotEmpty()) {
-                    launchSendSMSIntent(primaryNumber)
-                } else {
-                    toast(R.string.no_phone_number_found)
-                }
-            }
-
-            videoCallAction.setOnClickListener {
-                val primaryNumber = phoneNumbersList.firstOrNull()?.number ?: ""
-                if (primaryNumber.isNotEmpty()) {
-                    launchVideoCall(primaryNumber)
-                } else {
-                    toast(R.string.no_phone_number_found)
-                }
-            }
-
-            whatsappButton.setOnClickListener {
-                val primaryNumber = phoneNumbersList.firstOrNull()?.number ?: ""
-                if (primaryNumber.isNotEmpty()) {
-                    launchWhatsApp(primaryNumber)
-                } else {
-                    toast(R.string.no_phone_number_found)
-                }
-            }
-
-            telegramButton.setOnClickListener {
-                val primaryNumber = phoneNumbersList.firstOrNull()?.number ?: ""
-                if (primaryNumber.isNotEmpty()) {
-                    launchTelegram(primaryNumber)
-                } else {
-                    toast(R.string.no_phone_number_found)
-                }
-            }
-
-            editContactRow.setOnClickListener {
-                showEditContactDialog()
-            }
-
-            customRingtoneRow.setOnClickListener {
-                pickCustomRingtone()
-            }
-
-            callScreenBgRow.setOnClickListener {
-                showCallScreenBgOptions()
-            }
-
-            shareContactRow.setOnClickListener {
-                shareContact()
-            }
-
-            qrCodeRow.setOnClickListener {
-                showContactQRCode()
-            }
-
-            aiPersonaRow.setOnClickListener {
-                openAiPersonaEditorSheet()
-            }
-
-            deleteContactRow.setOnClickListener {
-                askConfirmDeleteContact()
-            }
+    private fun placeRequestedCall(number: String, name: String?, objective: String) {
+        if (number.isBlank() || objective.isBlank()) return
+        if (AiCallSessionManager.armOutboundAiCall(
+                this, number, name, objective, ModeScheduleManager.resolveAndSyncCurrentMode(this),
+            )) {
+            startCallIntent(number, forceSimSelector = false)
+        } else {
+            toast("Connect Jarvis in Settings → Advanced first")
         }
     }
 
@@ -850,48 +684,19 @@ class ContactDetailsActivity : SimpleActivity() {
     private fun bindUI() {
         isContactLoaded = true
         binding.progressIndicator.beGone()
-        setupToolbarMenu()
-
-        binding.contactName.text = if (contactName.isNotEmpty()) contactName else getString(R.string.unknown_caller)
-        val primaryNum = phoneNumbersList.firstOrNull()?.number ?: ""
-        val formattedPrimary = if (config.formatPhoneNumbers) primaryNum.formatPhoneNumber() else primaryNum
-        binding.contactNumber.text = formattedPrimary
-
-        SimpleContactsHelper(this).loadContactImage(currentPhotoUriString, binding.contactImage, contactName)
-
-        // Bind phone numbers list
-        binding.phoneNumbersContainer.removeAllViews()
-        if (phoneNumbersList.isEmpty()) {
-            binding.phoneNumbersCard.beGone()
-        } else {
-            binding.phoneNumbersCard.beVisible()
-            val cardBgColor = resources.getColor(R.color.nova_card, theme)
-            val cardTextColor = cardBgColor.getContrastColor()
-            val cardSecondaryTextColor = cardTextColor.adjustAlpha(0.7f)
-            val accentColor = getNovaAccentColor()
-
-            for (pData in phoneNumbersList) {
-                val itemBinding = ItemContactPhoneNumberBinding.inflate(layoutInflater, binding.phoneNumbersContainer, false)
-                val displayNumber = if (config.formatPhoneNumbers) pData.number.formatPhoneNumber() else pData.number
-                itemBinding.phoneNumberText.text = displayNumber
-                itemBinding.phoneNumberText.setTextColor(cardTextColor)
-                itemBinding.phoneTypeText.text = getPhoneTypeName(pData.type, pData.label)
-                itemBinding.phoneTypeText.setTextColor(cardSecondaryTextColor)
-                itemBinding.phoneCallIcon.applyColorFilter(accentColor.adjustForContrast(cardBgColor))
-                itemBinding.phoneSmsIcon.applyColorFilter(cardSecondaryTextColor)
-
-                itemBinding.phoneCallIcon.setOnClickListener {
-                    startCallWithConfirmationCheck(pData.number, contactName)
-                }
-
-                itemBinding.phoneSmsIcon.setOnClickListener {
-                    launchSendSMSIntent(pData.number)
-                }
-
-                binding.phoneNumbersContainer.addView(itemBinding.root)
-            }
-        }
-
+        profile = ContactProfile(
+            name = contactName.ifBlank { getString(R.string.unknown_caller) },
+            photo = currentPhotoUriString.ifBlank { null },
+            numbers = phoneNumbersList.filter { it.number.isNotBlank() }.map { entry ->
+                ProfilePhone(
+                    number = entry.number,
+                    display = if (config.formatPhoneNumbers) entry.number.formatPhoneNumber() else entry.number,
+                    type = getPhoneTypeName(entry.type, entry.label),
+                )
+            },
+            groups = contactSelectedCategories.toList(),
+            favourite = isFavorite,
+        )
         updateRingtoneSubtitle()
         updateCallScreenBgSubtitle()
         updateAiPersonaSubtitle()
@@ -926,7 +731,7 @@ class ContactDetailsActivity : SimpleActivity() {
                 }
             }
             runOnUiThread {
-                binding.customRingtoneSubtitle.text = ringtoneTitle
+                profile = profile?.copy(ringtone = ringtoneTitle)
             }
         }
     }
@@ -961,7 +766,7 @@ class ContactDetailsActivity : SimpleActivity() {
                     ContactsCache.invalidate()
                     EventBus.getDefault().post(Events.ContactsUpdated(contactId))
                     runOnUiThread {
-                        setupToolbarMenu()
+                        profile = profile?.copy(favourite = isFavorite)
                         toast(if (isFavorite) "Added to favorites" else "Removed from favorites")
                     }
                 } catch (_: Exception) {
@@ -1025,7 +830,7 @@ class ContactDetailsActivity : SimpleActivity() {
             )
             runOnUiThread {
                 if (!isDestroyed && !isFinishing) {
-                    binding.aiPersonaSubtitle.text = resolved.sourceLabel
+                    profile = profile?.copy(rules = resolved.sourceLabel)
                 }
             }
         }
@@ -1048,9 +853,9 @@ class ContactDetailsActivity : SimpleActivity() {
             runOnUiThread {
                 if (!isDestroyed && !isFinishing) {
                     aiPersonaProfileState = resolved
-                    binding.contactDetailsAppbar.beGone()
-                    binding.contactDetailsScrollView.beGone()
-                    binding.contactEditorComposeView.beVisible()
+
+
+
                 }
             }
         }
@@ -1059,11 +864,6 @@ class ContactDetailsActivity : SimpleActivity() {
     private fun closeAiPersonaSheet() {
         hideKeyboard()
         aiPersonaProfileState = null
-        if (editorState == null) {
-            binding.contactEditorComposeView.beGone()
-            binding.contactDetailsAppbar.beVisible()
-            binding.contactDetailsScrollView.beVisible()
-        }
         updateAiPersonaSubtitle()
     }
 
@@ -1075,6 +875,7 @@ class ContactDetailsActivity : SimpleActivity() {
                 if (state != null) {
                     ContactEditorScreen(
                         state = state,
+                        openGroups = expandEditorGroups,
                         onStateChange = { editorState = it },
                         onClose = { closeContactEditor(finishIfNew = true) },
                         onSave = { submit -> handleEditorSave(state, submit) },
@@ -1135,6 +936,10 @@ class ContactDetailsActivity : SimpleActivity() {
                         onDismiss = { closeAiPersonaSheet() },
                         onSaveModePolicies = { latestModePolicies = it },
                     )
+                } else {
+                    profile?.let { person ->
+                        ContactProfileScreen(person, ::handleProfileAction, ::placeRequestedCall)
+                    }
                 }
             }
         }
@@ -1143,13 +948,7 @@ class ContactDetailsActivity : SimpleActivity() {
     private fun closeContactEditor(finishIfNew: Boolean) {
         hideKeyboard()
         editorState = null
-        binding.contactEditorComposeView.beGone()
-        if (finishIfNew && contactId == -1L) {
-            finish()
-        } else {
-            binding.contactDetailsAppbar.beVisible()
-            binding.contactDetailsScrollView.beVisible()
-        }
+        if (finishIfNew && contactId == -1L) finish()
     }
 
     private fun launchGoogleAccountPickerForEditor() {
@@ -1253,7 +1052,10 @@ class ContactDetailsActivity : SimpleActivity() {
         }
     }
 
-    private fun showEditContactDialog() {
+    private var expandEditorGroups = false
+
+    private fun showEditContactDialog(openGroups: Boolean = false) {
+        expandEditorGroups = openGroups
         if (contactId != -1L && !isContactLoaded) {
             autoEditPending = true
             return
@@ -1268,11 +1070,6 @@ class ContactDetailsActivity : SimpleActivity() {
             selectedPhotoUri = null
             selectedCallerBgUri = null
             isPhotoRemoved = false
-            if (contactId == -1L) {
-                binding.contactDetailsAppbar.beGone()
-                binding.contactDetailsScrollView.beGone()
-            }
-
             ensureBackgroundThread {
                 val initialAccountName = if (contactId == -1L) config.defaultContactAccountName else rawContactAccountName
                 val initialAccountType = if (contactId == -1L) config.defaultContactAccountType else rawContactAccountType
@@ -1341,7 +1138,7 @@ class ContactDetailsActivity : SimpleActivity() {
                         isCallerBgRemoved = false,
                         isSaving = false,
                     )
-                    binding.contactEditorComposeView.beVisible()
+
                 }
             }
         }
@@ -1957,11 +1754,6 @@ class ContactDetailsActivity : SimpleActivity() {
                 runOnUiThread {
                     isSavingContact = false
                     closeContactEditor(finishIfNew = false)
-                    try {
-                        Glide.with(applicationContext).clear(binding.contactImage)
-                    } catch (e: Exception) {
-                        // Ignore
-                    }
                     setResult(
                         Activity.RESULT_OK,
                         Intent().apply {
@@ -2497,7 +2289,7 @@ class ContactDetailsActivity : SimpleActivity() {
         } else {
             getString(R.string.use_default_background)
         }
-        binding.callScreenBgSubtitle.text = subtitleText
+        profile = profile?.copy(wallpaper = subtitleText)
     }
 
     private fun showCallScreenBgOptions() {

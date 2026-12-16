@@ -1,5 +1,12 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.Check
+import com.callpilot.phone.ui.components.PilotGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -112,129 +119,29 @@ fun GeminiVoicePickerCard(
         onDispose { GeminiTtsPreviewClient.stop() }
     }
 
-    Surface(
-        onClick = {
-            GeminiTtsPreviewClient.stop()
-            onOpenPicker()
-        },
-        shape = RoundedCornerShape(16.dp),
-        color = RelayTheme.colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    PilotGroup(modifier) {
+        Row(
+            Modifier.fillMaxWidth().clickable { GeminiTtsPreviewClient.stop(); onOpenPicker() }
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-                    modifier = Modifier.size(38.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = RelayTextTokens.labelSm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = voiceOpt.id,
-                        style = RelayTextTokens.titleMd,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = voiceOpt.tagline,
-                        style = RelayTextTokens.labelSm,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    onClick = {
-                        if (isPreviewingThis) {
-                            GeminiTtsPreviewClient.stop()
-                        } else {
-                            GeminiTtsPreviewClient.speakPreview(
-                                context = context,
-                                text = voiceOpt.sampleDialogue.replace("{owner}", ownerFirst),
-                                voiceName = voiceOpt.id,
-                                fallbackLocale = Locale.UK,
-                            )
-                        }
-                    },
-                    shape = CircleShape,
-                    color = if (isPreviewingThis) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (previewState.isLoading && isPreviewingThis) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isPreviewingThis) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                                contentDescription = if (isPreviewingThis) "Stop ${voiceOpt.id} sample" else "Listen to ${voiceOpt.id}",
-                                tint = if (isPreviewingThis) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Text(
-                            text = if (isPreviewingThis) "Stop" else "Listen",
-                            style = RelayTextTokens.labelMd,
-                            color = if (isPreviewingThis) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = "Choose voice",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+            Text(title, Modifier.weight(1f), style = RelayTextTokens.titleMd)
+            Text(AiSettingsStore.voiceDisplayLabel(voiceOpt.id), style = RelayTextTokens.bodyLg)
+            IconButton(onClick = {
+                if (isPreviewingThis) GeminiTtsPreviewClient.stop()
+                else GeminiTtsPreviewClient.speakPreview(
+                    context = context, text = voiceOpt.sampleDialogue.replace("{owner}", ownerFirst),
+                    voiceName = voiceOpt.id, fallbackLocale = Locale.UK,
                 )
+            }) {
+                Icon(if (isPreviewingThis) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                    if (isPreviewingThis) "Stop sample" else "Play sample")
             }
-            Text(
-                text = "Tap here to compare all ${AiSettingsStore.VOICE_CATALOG.size} Gemini voices & hear sample dialogs",
-                style = RelayTextTokens.bodySm,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Icon(Icons.Outlined.ChevronRight, null)
         }
     }
 }
 
-/**
- * Simple, uncluttered Light-Theme Voice Picker with 1-tap sample dialog auditioning.
- */
 @Composable
 fun GeminiVoicePickerSheetContent(
     initialVoiceId: String,
@@ -281,348 +188,69 @@ fun GeminiVoicePickerSheetContent(
         )
     }
 
-    val chosenOption = remember(selectedVoice) { AiSettingsStore.voiceOptionFor(selectedVoice) }
-    val previewText = if (useCustomText) {
-        customLine.ifBlank { "Enter a phrase to hear" }
-    } else {
-        selectedPreset.buildLine(chosenOption, ownerFirst)
-    }
-
+    var editSample by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = RelayDimens.pageMargin)
-            .padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Choose Gemini Voice",
-                    style = RelayTextTokens.headlineMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = if (!activePersonaLabel.isNullOrBlank()) {
-                        "Tap Listen to hear sample dialog • Applies to $activePersonaLabel"
-                    } else {
-                        "Tap Listen to hear a real sample dialog in each voice"
-                    },
-                    style = RelayTextTokens.bodySm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = {
-                GeminiTtsPreviewClient.stop()
-                onDismiss()
-            }) {
-                Icon(Icons.Outlined.Close, contentDescription = "Close")
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Voice", Modifier.weight(1f), style = RelayTextTokens.headlineLg)
+            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close") }
         }
-
-        // Sample Dialog Preset Bar (non-complicated 1-tap script chooser)
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = RelayTheme.colors.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Sample dialog to hear",
-                    style = RelayTextTokens.labelMd,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RelayFlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalSpacing = 6.dp,
-                    verticalSpacing = 6.dp,
-                ) {
-                    VoiceSamplePreset.entries.forEach { preset ->
-                        val active = !useCustomText && selectedPreset == preset
-                        Surface(
-                            onClick = {
-                                if (!active) {
-                                    GeminiTtsPreviewClient.stop()
-                                }
-                                useCustomText = false
-                                selectedPreset = preset
-                            },
-                            shape = CircleShape,
-                            color = if (active) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLowest,
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                        ) {
-                            Text(
-                                text = preset.label,
-                                style = RelayTextTokens.labelSm,
-                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = {
-                            GeminiTtsPreviewClient.stop()
-                            useCustomText = !useCustomText
-                        },
-                        shape = CircleShape,
-                        color = if (useCustomText) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLowest,
-                        border = BorderStroke(
-                            1.dp,
-                            if (useCustomText) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = null,
-                                tint = if (useCustomText) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = "Custom phrase",
-                                style = RelayTextTokens.labelSm,
-                                color = if (useCustomText) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-                if (useCustomText) {
-                    OutlinedTextField(
-                        value = customLine,
-                        onValueChange = { customLine = it },
-                        placeholder = { Text("Type anything to hear in this voice") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text(
-                        text = "\"$previewText\"",
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        val liveStatus = previewState.statusMessage
-        if (!liveStatus.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = liveStatus,
-                        style = RelayTextTokens.labelMd,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (previewState.isLoading || previewState.isPlaying) {
-                        TextButton(onClick = { GeminiTtsPreviewClient.stop() }) {
-                            Text("Stop")
-                        }
-                    }
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 370.dp),
-            contentPadding = PaddingValues(vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(AiSettingsStore.VOICE_CATALOG, key = { it.id }) { voice ->
-                val isSelected = voice.id.equals(selectedVoice, ignoreCase = true)
-                val isThisActive = previewState.activeVoiceId.equals(voice.id, ignoreCase = true) &&
+        PilotGroup {
+            AiSettingsStore.VOICE_CATALOG.forEachIndexed { index, voice ->
+                val picked = selectedVoice == voice.id
+                val label = AiSettingsStore.voiceDisplayLabel(voice.id)
+                val playing = previewState.activeVoiceId.equals(voice.id, true) &&
                     (previewState.isLoading || previewState.isPlaying)
-                Surface(
-                    onClick = {
-                        if (!selectedVoice.equals(voice.id, ignoreCase = true)) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (picked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .selectable(picked, role = Role.RadioButton) {
                             GeminiTtsPreviewClient.stop()
                             selectedVoice = voice.id
+                            onSelectVoice(voice.id)
+                            onDismiss()
                         }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                    } else {
-                        RelayTheme.colors.surfaceContainerLowest
-                    },
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            RelayFlowRow(
-                                horizontalSpacing = 6.dp,
-                                verticalSpacing = 4.dp,
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                Text(
-                                    text = voice.id,
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Text(
-                                    text = "• ${voice.tagline}",
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                voice.badge?.let { badgeText ->
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                    ) {
-                                        Text(
-                                            text = badgeText,
-                                            style = RelayTextTokens.labelSm,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = voice.description,
-                                style = RelayTextTokens.bodySm,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                selectedVoice = voice.id
-                                if (isThisActive) {
-                                    GeminiTtsPreviewClient.stop()
-                                } else {
-                                    playVoiceSample(voice)
-                                }
-                            },
-                            shape = CircleShape,
-                            color = if (isThisActive) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (previewState.isLoading && isThisActive) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (isThisActive) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                                        contentDescription = if (isThisActive) "Stop ${voice.id}" else "Listen to ${voice.id}",
-                                        tint = if (isThisActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                Text(
-                                    text = if (isThisActive) "Stop" else "Listen",
-                                    style = RelayTextTokens.labelMd,
-                                    color = if (isThisActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+                    IconButton(onClick = { if (playing) GeminiTtsPreviewClient.stop() else playVoiceSample(voice) }) {
+                        if (playing && previewState.isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(
+                            if (playing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                            if (playing) "Stop $label" else "Preview $label", tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
+                    Text(label, Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                    if (picked) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
                 }
+                if (index < AiSettingsStore.VOICE_CATALOG.lastIndex) HorizontalDivider(Modifier.padding(start = 62.dp))
             }
         }
-
-        RelayAdaptiveButtonRow(
-            horizontalSpacing = 10.dp,
-            verticalSpacing = 8.dp,
-            equalizeWhenSingleRow = false,
-        ) {
-            OutlinedButton(
-                onClick = {
-                    GeminiTtsPreviewClient.stop()
-                    onDismiss()
-                },
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Text("Cancel", maxLines = 1, softWrap = false)
+        previewState.statusMessage?.takeIf { it.isNotBlank() && !previewState.isPlaying && !previewState.isLoading }?.let {
+            Text(it, style = RelayTextTokens.bodySm)
+        }
+        TextButton(onClick = { editSample = !editSample }) {
+            Text(if (editSample) "Hide sample options" else "Change sample text")
+        }
+        if (editSample) {
+            RelayFlowRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                VoiceSamplePreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = !useCustomText && selectedPreset == preset,
+                        onClick = { GeminiTtsPreviewClient.stop(); selectedPreset = preset; useCustomText = false },
+                        label = { Text(preset.label) },
+                    )
+                }
+                FilterChip(selected = useCustomText, onClick = { useCustomText = true }, label = { Text("Custom") })
             }
-            Button(
-                onClick = {
-                    GeminiTtsPreviewClient.stop()
-                    onSelectVoice(chosenOption.id)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text("Use ${chosenOption.id}", maxLines = 1, softWrap = false)
-            }
+            if (useCustomText) OutlinedTextField(
+                value = customLine, onValueChange = { customLine = it.take(240) },
+                label = { Text("Sample text") }, modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

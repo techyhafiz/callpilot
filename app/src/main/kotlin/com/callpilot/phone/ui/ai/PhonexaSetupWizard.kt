@@ -1,5 +1,21 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Color
+import com.callpilot.phone.ui.components.*
+import com.callpilot.phone.ai.GroupCallAction
+import com.callpilot.phone.ui.main.AssistantMode
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.pm.PackageManager
@@ -115,35 +131,37 @@ fun PhonexaSetupWizardSheetContent(
     hasCorePermissionsOverride: Boolean? = null,
     hasCallScreeningRole: Boolean = false,
     onRequestCallScreeningRole: () -> Unit = {},
+    onFinish: () -> Unit = onFinishAndOpenChat,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var currentStep by remember { mutableIntStateOf(0) }
-    var ownerNameInput by remember(settings.ownerName) { mutableStateOf(settings.ownerName.ifBlank { "Owner" }) }
-    var voiceInput by remember(settings.voiceName) { mutableStateOf(AiVaultStore.effectiveVoiceName(context)) }
-    var geminiKeyInput by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
-    var groqKeyInput by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
-
-    // Common persona templates to import (all pre-selected option or toggleable)
-    var selectedPersonaTemplates by remember {
-        mutableStateOf(setOf("friday_common", "executive_common", "buddy_common"))
+    var currentStep by rememberSaveable { mutableIntStateOf(0) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var key by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var optionalKey by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
+    var owner by rememberSaveable { mutableStateOf(settings.ownerName.takeUnless { it == "Owner" }.orEmpty()) }
+    val profiles by AiVaultStore.personas.collectAsState()
+    val activeId by AiVaultStore.activePersonaId.collectAsState()
+    val active = profiles.firstOrNull { it.id == activeId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
+    val choices = (profiles + AiVaultStore.COMMON_PERSONA_TEMPLATES).distinctBy { it.id }
+    var profileId by rememberSaveable { mutableStateOf(active.id) }
+    val chosen = choices.firstOrNull { it.id == profileId } ?: active
+    var language by rememberSaveable(profileId) { mutableStateOf(chosen.defaultLanguage) }
+    var voice by rememberSaveable(profileId) {
+        mutableStateOf(if (chosen.isLockedDefault) settings.voiceName else chosen.voiceName)
     }
-    var createCustomPersona by remember { mutableStateOf(false) }
-    var customPersonaName by remember { mutableStateOf("") }
-    var customPersonaPrompt by remember { mutableStateOf("") }
-    var customPersonaLang by remember { mutableStateOf(GroupLanguage.HINDI) }
+    val groups by AiVaultStore.callerGroups.collectAsState()
+    val templates = AiVaultStore.COMMON_GROUP_TEMPLATES
+    val priority = remember { mutableStateMapOf<String, Boolean>() }
+    val assignments = remember { mutableStateMapOf<String, List<Contact>>() }
+    var assignmentGroup by rememberSaveable { mutableStateOf("College") }
+    var includeCommon by rememberSaveable { mutableStateOf(true) }
+    var formalFaculty by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) { AiVaultStore.ensureLoaded(context) }
 
-    // Common caller groups to import + group behavior options + per-group contact assignment
-    var selectedGroupNames by remember {
-        mutableStateOf(AiVaultStore.COMMON_GROUP_TEMPLATES.map { it.name }.toSet())
-    }
-    var familyRingInBusy by remember { mutableStateOf(true) }
-    var facultiesFormalEnglish by remember { mutableStateOf(true) }
-    var activeAssignGroupName by remember { mutableStateOf("College") }
-    var contactSearchQuery by remember { mutableStateOf("") }
-    val groupAssignments = remember { mutableStateMapOf<String, MutableList<Contact>>() }
-    var isSavingWizard by remember { mutableStateOf(false) }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -188,950 +206,268 @@ fun PhonexaSetupWizardSheetContent(
         ScheduledAiCallScheduler.canScheduleExactAlarms(context)
     }
 
-    val stepTitles = listOf(
-        "App & Permissions",
-        "AI Keys & ADB Audio",
-        "Jarvis & Personas",
-        "Groups & Contacts",
-    )
+    fun saveConnection() {
+        if (key.trim() != settings.geminiApiKey || optionalKey.trim() != settings.groqApiKey) {
+            AiSettingsStore.updateApiKeys(context, key.trim(), optionalKey.trim())
+        }
+    }
 
-    Column(
-        modifier = Modifier
-            .then(
-                if (fullScreen) {
-                    Modifier.fillMaxSize().relayTopBarInsets()
-                } else {
-                    Modifier.fillMaxWidth().fillMaxHeight(0.90f)
-                },
-            )
-            .background(MaterialTheme.colorScheme.surface)
-            .imePadding()
-            .navigationBarsPadding(),
-    ) {
-        // Header + progress bar
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = RelayTheme.colors.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
-                            Image(
-                                painter = painterResource(R.drawable.callpilot_logo),
-                                contentDescription = "CallPilot",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+    fun complete(openChat: Boolean) {
+        if (saving) return
+        saving = true
+        error = null
+        val assignmentsToSave = assignments.toMap()
+        val rules = priority.toMap()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val existing = AiVaultStore.personas.value.map { it.id }.toSet()
+                    val toImport = AiVaultStore.COMMON_PERSONA_TEMPLATES.filter {
+                        it.id !in existing && (includeCommon || it.id == chosen.id)
+                    }.map { it.id }.toSet()
+                    AiVaultStore.importPersonaTemplates(context, toImport)
+                    if (chosen.id != active.id) AiVaultStore.switchActivePersona(context, chosen.id)
+                    AiSettingsStore.updatePersona(
+                        context, if (chosen.id == active.id) settings.assistantName else chosen.name,
+                        owner.trim().ifBlank { settings.ownerName }, voice,
+                        if (chosen.id == active.id) settings.customInstructions else chosen.ownerStylePrompt,
+                    )
+                    AiVaultStore.updateActivePersonaVoice(context, voice)
+                    AiVaultStore.updateActivePersonaLanguage(context, language)
+                    val missing = templates.filter { tpl -> groups.none { it.name.equals(tpl.name, true) } }
+                        .map { it.name }.toSet()
+                    AiVaultStore.importGroupTemplates(context, missing, familyRingInBusy = rules["Family"] ?: true,
+                        facultiesFormalEnglish = formalFaculty)
+                    rules.forEach { (name, ring) ->
+                        val action = if (ring) GroupCallAction.RING_DIRECTLY else GroupCallAction.SCREEN_FIRST
+                        AiVaultStore.upsertCallerGroup(context, name, modePolicies = mapOf(AssistantMode.BUSY to action))
+                    }
+                    assignmentsToSave.forEach { (name, selected) ->
+                        val members = selected.mapNotNull { c ->
+                            val phone = c.phoneNumbers.firstOrNull() ?: return@mapNotNull null
+                            val number = phone.normalizedNumber.ifBlank { phone.value }
+                            c.name.ifBlank { number } to number
+                        }
+                        if (members.isNotEmpty()) {
+                            AiVaultStore.addMembersToGroup(context, name, members)
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                                ContactCategoryHelper.assignContactsToGroup(context, selected.map { it.contactId.toLong() }, name)
+                            }
                         }
                     }
-                    Column {
-                        Text(
-                            text = "Jarvis Setup Wizard",
-                            style = RelayTextTokens.titleLg,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Step ${currentStep + 1} of 4 • ${stepTitles[currentStep]}",
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                TextButton(onClick = {
                     AiVaultStore.markSetupWizardCompleted(context, true)
-                    onSkip()
-                }) {
-                    Text("Skip", style = RelayTextTokens.labelMd, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (openChat) onFinishAndOpenChat() else onFinish()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "Couldn’t finish setup. Check contact access and try again."
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    val scroll = rememberScrollState()
+    LaunchedEffect(currentStep) { scroll.scrollTo(0) }
+    BackHandler(enabled = currentStep > 0 && sheet == null) { if (!saving) currentStep-- }
+    Column(Modifier.then(if (fullScreen) Modifier.fillMaxSize().relayTopBarInsets() else Modifier.fillMaxWidth().fillMaxHeight(.94f))
+        .callPilotBackground().navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (currentStep > 0) IconButton(enabled = !saving, onClick = { currentStep-- }) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (i in 0..3) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(5.dp)
-                            .background(
-                                color = if (i <= currentStep) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    RelayTheme.colors.surfaceContainerLow
-                                },
-                                shape = CircleShape,
-                            ),
-                    )
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                repeat(4) { index ->
+                    Box(Modifier.width(21.dp).height(4.dp).background(
+                        if (index <= currentStep) MaterialTheme.colorScheme.primary else Color(0xFFC4DCDA), CircleShape))
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                TextButton(enabled = !saving, onClick = { AiVaultStore.markSetupWizardCompleted(context, true); onSkip() }) {
+                    Text("Skip setup", style = RelayTextTokens.labelMd)
                 }
             }
         }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-        // Scrollable Step Content
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (currentStep) {
                 0 -> {
-                    Text(
-                        text = "Make CallPilot ready for AI screening, zero-ring spam protection, scheduled calls, and group contact sync.",
-                        style = RelayTextTokens.bodyMd,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    WizardCheckCard(
-                        icon = Icons.Outlined.PhoneAndroid,
-                        title = "Default Phone App",
-                        subtitle = if (isDefaultDialer) "CallPilot is active as your default dialer." else "Required to screen incoming calls & place AI calls.",
-                        ready = isDefaultDialer,
-                        actionLabel = if (isDefaultDialer) "Ready" else "Enable",
-                        onAction = onRequestDefaultDialer,
-                    )
-                    WizardCheckCard(
-                        icon = Icons.Outlined.Shield,
-                        title = "Caller ID & Spam Shield",
-                        subtitle = if (effectiveScreeningRole) {
-                            "Ready for silent pre-ring screening & 140 telemarketer blocking."
-                        } else {
-                            "Blocks 140 telemarketers & spam silently before a single ring."
-                        },
-                        ready = effectiveScreeningRole,
-                        actionLabel = if (effectiveScreeningRole) "Ready" else "Enable",
-                        onAction = onRequestCallScreeningRole,
-                    )
-                    WizardCheckCard(
-                        icon = Icons.Outlined.Security,
-                        title = "Calls, Contacts & Microphone",
-                        subtitle = if (hasCorePermissions) "All core permissions granted." else "Needed for voice commands, Self Call, and group sync.",
-                        ready = hasCorePermissions,
-                        actionLabel = if (hasCorePermissions) "Granted" else "Grant",
-                        onAction = onRequestPermissions,
-                    )
-                    WizardCheckCard(
-                        icon = Icons.Outlined.NotificationsActive,
-                        title = "Exact Alarms for Scheduled Calls",
-                        subtitle = if (exactAlarmsAllowed) "Scheduled AI calls will trigger on the exact minute." else "Allow Alarms & Reminders so scheduled calls fire on time.",
-                        ready = exactAlarmsAllowed,
-                        actionLabel = if (exactAlarmsAllowed) "Allowed" else "Allow",
-                        onAction = onOpenExactAlarmSettings,
-                    )
+                    Image(painterResource(R.drawable.callpilot_logo), null,
+                        Modifier.padding(vertical = 18.dp).size(108.dp).background(Color.White, RoundedCornerShape(30.dp)).padding(14.dp))
+                    SetupTitle("Welcome to CallPilot", "Take calls yourself or let Jarvis answer when you’re busy.")
+                    PilotGroup {
+                        PilotRow("Default phone app", Icons.Outlined.Call, if (isDefaultDialer) "CallPilot" else "Set up",
+                            action = onRequestDefaultDialer)
+                        PilotRow("Phone access", Icons.Outlined.Lock, if (hasCorePermissions) "Ready" else "Review",
+                            detail = "Calls, contacts and microphone", divider = false, action = onRequestPermissions)
+                    }
+                    TextButton(onClick = { sheet = "optional" }) { Text("Spam protection and scheduled calls") }
                 }
-
                 1 -> {
-                    Text(
-                        text = "Configure your Gemini & Groq keys plus the Wireless ADB Audio Bridge for cellular AI calls.",
-                        style = RelayTextTokens.bodyMd,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            WizardField(
-                                label = "Gemini API Key",
-                                placeholder = "AIza...",
-                                value = geminiKeyInput,
-                                onValueChange = { geminiKeyInput = it },
-                            )
-                            WizardField(
-                                label = "Groq API Key (Optional Hinglish Rescue)",
-                                placeholder = "gsk_...",
-                                value = groqKeyInput,
-                                onValueChange = { groqKeyInput = it },
-                            )
-                        }
+                    JarvisOrb(126.dp, Modifier.padding(vertical = 12.dp))
+                    SetupTitle("Meet Jarvis", "Jarvis can take messages and let you know when a caller needs you.")
+                    PilotGroup {
+                        PilotRow("Voice and chat", Icons.Outlined.Mic, if (key.isBlank()) "Set up" else "Key saved") { sheet = "keys" }
+                        PilotRow("Call audio", Icons.Outlined.GraphicEq, when (bridgeState.health) {
+                            BridgeHealth.ON -> "Ready"
+                            BridgeHealth.BROKEN -> "Check audio"
+                            BridgeHealth.OFF -> "Set up"
+                        }, divider = false) { saveConnection(); onOpenAdbSetup() }
                     }
-
-                    val bridgeHealth = bridgeState.health
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = when (bridgeHealth) {
-                            BridgeHealth.ON -> RelayTheme.colors.successContainer
-                            BridgeHealth.BROKEN -> MaterialTheme.colorScheme.errorContainer
-                            BridgeHealth.OFF -> MaterialTheme.colorScheme.tertiaryContainer
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SettingsEthernet,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "ADB Wireless Audio Bridge",
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = when (bridgeHealth) {
-                                        BridgeHealth.ON -> "Call Bridge ON — cellular AI uplink ready."
-                                        BridgeHealth.BROKEN -> bridgeState.errorMessage ?: "Call Bridge Broken — tap Fix Bridge."
-                                        BridgeHealth.OFF -> if (bridgeState.isPaired) {
-                                            "Call Bridge OFF — tap ADB Setup to turn it ON."
-                                        } else {
-                                            "Call Bridge OFF — 1-time wireless setup lets Jarvis speak inside real GSM calls."
-                                        }
-                                    },
-                                    style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Surface(
-                                onClick = onOpenAdbSetup,
-                                shape = CircleShape,
-                                color = RelayTheme.colors.surfaceContainerLowest,
-                            ) {
-                                Text(
-                                    text = when (bridgeHealth) {
-                                        BridgeHealth.ON -> "Open"
-                                        BridgeHealth.BROKEN -> "Fix Bridge"
-                                        BridgeHealth.OFF -> if (bridgeState.isPaired) "Turn On" else "ADB Setup"
-                                    },
-                                    style = RelayTextTokens.labelMd,
-                                    color = if (bridgeHealth == BridgeHealth.BROKEN) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
+                    Text("Choose when Jarvis answers in Answering mode.", style = RelayTextTokens.bodyMd)
                 }
-
                 2 -> {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Default Persona: Jarvis (Locked Fallback)",
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                                Surface(shape = CircleShape, color = RelayTheme.colors.surfaceContainerLowest) {
-                                    Text(
-                                        text = "Active Default",
-                                        style = RelayTextTokens.labelSm,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "• With you (Chat & Self Call): Iron Man Jarvis butler poise, dry wit, addresses you as Sir.\n• With callers: Friendly & casual smart friend.\n• Language: Hindi/Hinglish default, adapts to English automatically or per group.",
-                                style = RelayTextTokens.bodySm,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            WizardField(
-                                label = "Your Name (spoken by AI to callers)",
-                                placeholder = "Your name",
-                                value = ownerNameInput,
-                                onValueChange = { ownerNameInput = it },
-                            )
-                            var showWizardVoicePicker by remember { mutableStateOf(false) }
-                            GeminiVoicePickerCard(
-                                title = "Jarvis Voice",
-                                selectedVoiceId = voiceInput,
-                                ownerName = ownerNameInput,
-                                onOpenPicker = { showWizardVoicePicker = true },
-                            )
-                            if (showWizardVoicePicker) {
-                                val wizardVoiceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                                RelayModalBottomSheet(
-                                    onDismissRequest = { showWizardVoicePicker = false },
-                                    sheetState = wizardVoiceSheetState,
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                ) {
-                                    GeminiVoicePickerSheetContent(
-                                        initialVoiceId = voiceInput,
-                                        ownerName = ownerNameInput,
-                                        onSelectVoice = { picked ->
-                                            voiceInput = AiVaultStore.updateActivePersonaVoice(context, picked)
-                                        },
-                                        onDismiss = { showWizardVoicePicker = false },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Import Common Personas
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Import Common Personas",
-                            style = RelayTextTokens.titleMd,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Select extra personas to import into your library (you can also create or switch anytime inside Jarvis Chat).",
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        AiVaultStore.COMMON_PERSONA_TEMPLATES.forEach { tpl ->
-                            val selected = tpl.id in selectedPersonaTemplates
-                            Surface(
-                                onClick = {
-                                    selectedPersonaTemplates = if (selected) {
-                                        selectedPersonaTemplates - tpl.id
-                                    } else {
-                                        selectedPersonaTemplates + tpl.id
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    RelayTheme.colors.surfaceContainerLow
-                                },
-                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${tpl.name} • Calls you ${tpl.addressOwnerAs} • ${tpl.defaultLanguage.label}",
-                                            style = RelayTextTokens.labelMd,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = tpl.ownerStylePrompt,
-                                            style = RelayTextTokens.bodySm,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLowest,
-                                        modifier = Modifier.size(26.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = "Selected",
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Optional custom persona right in the wizard
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Create custom persona now", style = RelayTextTokens.titleMd, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Or say it directly in the Jarvis chatbox later.", style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = createCustomPersona, onCheckedChange = { createCustomPersona = it })
-                    }
-                    if (createCustomPersona) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                WizardField(
-                                    label = "Persona Name",
-                                    placeholder = "e.g. Alfred, Nova, Campus Buddy",
-                                    value = customPersonaName,
-                                    onValueChange = { customPersonaName = it },
-                                )
-                                WizardField(
-                                    label = "Persona Prompt",
-                                    placeholder = "How should this persona speak to you & callers?",
-                                    value = customPersonaPrompt,
-                                    onValueChange = { customPersonaPrompt = it },
-                                )
-                                RelayFlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalSpacing = 6.dp,
-                                    verticalSpacing = 6.dp,
-                                ) {
-                                    GroupLanguage.entries.forEach { lang ->
-                                        val sel = customPersonaLang == lang
-                                        Surface(
-                                            onClick = { customPersonaLang = lang },
-                                            shape = CircleShape,
-                                            color = if (sel) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLowest,
-                                        ) {
-                                            Text(
-                                                text = lang.label,
-                                                style = RelayTextTokens.labelSm,
-                                                color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    JarvisOrb(94.dp)
+                    SetupTitle("Make it yours", "Choose how Jarvis sounds and what to call you.")
+                    PilotGroup {
+                        PilotRow("Your name", Icons.Outlined.Person, owner.ifBlank { "Add" }) { sheet = "name" }
+                        PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(voice)) { sheet = "voice" }
+                        PilotRow("Personality", Icons.Outlined.Psychology, chosen.name) { sheet = "style" }
+                        PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label, divider = false) { sheet = "language" }
                     }
                 }
-
-                3 -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Import Common Caller Groups",
-                                style = RelayTextTokens.titleMd,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Groups customize tone, language & ring vs AI screening — and sync with Android Contacts.",
-                                style = RelayTextTokens.bodySm,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                else -> {
+                    Icon(Icons.Outlined.Groups, null, Modifier.size(68.dp).background(MaterialTheme.colorScheme.secondaryContainer,
+                        CircleShape).padding(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    SetupTitle("Who can reach you?", "Let these groups ring you directly in Busy mode. Individual caller rules take priority.")
+                    PilotGroup {
+                        templates.forEach { template ->
+                            val saved = groups.firstOrNull { it.name == template.name } ?: template
+                            val checked = priority[template.name] ?: (saved.modePolicies[AssistantMode.BUSY] == GroupCallAction.RING_DIRECTLY)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(template.name, Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                                Switch(checked = checked, onCheckedChange = { priority[template.name] = it }, enabled = !saving,
+                                    modifier = Modifier.semantics { contentDescription = "Let ${template.name} ring in Busy mode" })
+                            }
                         }
-                        Surface(
-                            onClick = {
-                                val allNames = AiVaultStore.COMMON_GROUP_TEMPLATES.map { it.name }.toSet()
-                                selectedGroupNames = if (selectedGroupNames.size == allNames.size) emptySet() else allNames
-                            },
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLow,
-                        ) {
-                            Text(
-                                text = if (selectedGroupNames.size == AiVaultStore.COMMON_GROUP_TEMPLATES.size) "Clear" else "Import All",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
+                        PilotRow("Choose contacts", Icons.Outlined.PersonAdd, assignments.values.sumOf { it.size }.toString(),
+                            divider = false) { sheet = "people" }
                     }
-
-                    RelayFlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalSpacing = 8.dp,
-                        verticalSpacing = 8.dp,
-                    ) {
-                        AiVaultStore.COMMON_GROUP_TEMPLATES.forEach { tpl ->
-                            val sel = tpl.name in selectedGroupNames
-                            val assignedCount = groupAssignments[tpl.name]?.size ?: 0
-                            Surface(
-                                onClick = {
-                                    val updated = if (sel) selectedGroupNames - tpl.name else selectedGroupNames + tpl.name
-                                    selectedGroupNames = updated
-                                    if (!sel) {
-                                        activeAssignGroupName = tpl.name
-                                    } else if (activeAssignGroupName == tpl.name) {
-                                        activeAssignGroupName = updated.firstOrNull().orEmpty()
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = if (sel) MaterialTheme.colorScheme.secondaryContainer else RelayTheme.colors.surfaceContainerLow,
-                                border = if (sel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (sel) Icons.Outlined.Check else Icons.Outlined.GroupAdd,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = if (assignedCount > 0) "${tpl.name} ($assignedCount)" else tpl.name,
-                                        style = RelayTextTokens.labelMd,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = RelayTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Let Family ring directly in Busy mode",
-                                    style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(checked = familyRingInBusy, onCheckedChange = { familyRingInBusy = it })
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Faculties default to formal English",
-                                    style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(checked = facultiesFormalEnglish, onCheckedChange = { facultiesFormalEnglish = it })
-                            }
-                        }
-                    }
-
-                    // Add contacts into imported groups
-                    if (selectedGroupNames.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PersonAdd,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Text(
-                                    text = "Add Contacts to Group ($activeAssignGroupName)",
-                                    style = RelayTextTokens.titleMd,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-
-                            RelayFlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalSpacing = 6.dp,
-                                verticalSpacing = 6.dp,
-                            ) {
-                                selectedGroupNames.forEach { gName ->
-                                    val active = activeAssignGroupName == gName
-                                    val count = groupAssignments[gName]?.size ?: 0
-                                    Surface(
-                                        onClick = { activeAssignGroupName = gName },
-                                        shape = CircleShape,
-                                        color = if (active) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLow,
-                                    ) {
-                                        Text(
-                                            text = if (count > 0) "$gName ($count)" else gName,
-                                            style = RelayTextTokens.labelSm,
-                                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            WizardField(
-                                label = "Search contacts to add to $activeAssignGroupName",
-                                placeholder = "Type name, last name (e.g. College), or number...",
-                                value = contactSearchQuery,
-                                onValueChange = { contactSearchQuery = it },
-                            )
-
-                            val q = contactSearchQuery.trim().lowercase()
-                            val currentMembers = groupAssignments[activeAssignGroupName] ?: emptyList()
-                            val matchingContacts = remember(q, contacts) {
-                                val src = if (q.isEmpty()) contacts else contacts.filter { c ->
-                                    c.name.lowercase().contains(q) ||
-                                        c.phoneNumbers.any { it.normalizedNumber.contains(q) || it.value.contains(q) }
-                                }
-                                src.filter { it.phoneNumbers.isNotEmpty() }.take(12)
-                            }
-                            if (matchingContacts.isEmpty()) {
-                                Text(
-                                    text = "No matching saved contacts — you can also tell Jarvis in chat (\"List all contacts having College as last name\").",
-                                    style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                matchingContacts.forEach { contact ->
-                                    val phone = contact.phoneNumbers.firstOrNull()?.normalizedNumber
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: contact.phoneNumbers.firstOrNull()?.value.orEmpty()
-                                    val added = currentMembers.any { it.contactId == contact.contactId && it.rawId == contact.rawId }
-                                    Surface(
-                                        onClick = {
-                                            val list = groupAssignments.getOrPut(activeAssignGroupName) { mutableListOf() }.toMutableList()
-                                            if (added) {
-                                                list.removeAll { it.contactId == contact.contactId && it.rawId == contact.rawId }
-                                            } else {
-                                                list.add(contact)
-                                            }
-                                            groupAssignments[activeAssignGroupName] = list
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (added) MaterialTheme.colorScheme.secondaryContainer else RelayTheme.colors.surfaceContainerLow,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            RelayAvatar(
-                                                photoUri = contact.photoUri.takeIf { it.isNotBlank() },
-                                                name = contact.name.ifBlank { phone },
-                                                size = 32.dp,
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = contact.name.ifBlank { phone },
-                                                    style = RelayTextTokens.labelMd,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = phone,
-                                                    style = RelayTextTokens.monoSm,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = if (added) Icons.Outlined.CheckCircleOutline else Icons.Outlined.PersonAdd,
-                                                contentDescription = if (added) "Added" else "Add",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                    if (groups.none { it.name == "Faculties" }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(formalFaculty, { formalFaculty = it })
+                            Text("Use formal English with faculty", style = RelayTextTokens.bodyMd)
                         }
                     }
                 }
             }
         }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(enabled = !saving, onClick = {
+            when (currentStep) {
+                0 -> when {
+                    !isDefaultDialer -> onRequestDefaultDialer()
+                    !hasCorePermissions -> onRequestPermissions()
+                    else -> currentStep++
+                }
+                1 -> if (key.isBlank()) sheet = "keys" else { saveConnection(); currentStep++ }
+                2 -> currentStep++
+                else -> complete(false)
+            }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Text(when (currentStep) {
+                0 -> if (isDefaultDialer && hasCorePermissions) "Continue" else "Set up calling"
+                1 -> if (key.isBlank()) "Connect Jarvis" else "Continue"
+                2 -> "Continue"
+                else -> if (saving) "Saving…" else "Open Jarvis"
+            })
+        }
+        if (currentStep != 2) TextButton(enabled = !saving, onClick = {
+            if (currentStep == 3) complete(true) else currentStep++
+        }) { Text(if (currentStep == 3) "Start a chat" else "Set up later") }
+    }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-        // Footer navigation
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(RelayTheme.colors.surfaceContainerLowest)
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 12.dp),
-        ) {
-            RelayAdaptiveButtonRow(
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
-                equalizeWhenSingleRow = false,
-            ) {
-                if (currentStep > 0) {
-                    OutlinedButton(
-                        onClick = { currentStep-- },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 46.dp),
-                    ) {
-                        Text("Back", style = RelayTextTokens.labelLg, maxLines = 1, softWrap = false)
-                    }
-                    TextButton(
-                        onClick = {
-                            if (currentStep < 3) {
-                                currentStep++
-                            } else {
-                                AiVaultStore.markSetupWizardCompleted(context, true)
-                                onSkip()
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = "Skip for now",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+    val close = { sheet = null }
+    when (sheet) {
+        "optional" -> PilotSheet("More call options", close) {
+            PilotGroup {
+                PilotRow("Spam protection", Icons.Outlined.Shield, if (effectiveScreeningRole) "Ready" else "Allow", action = onRequestCallScreeningRole)
+                PilotRow("Scheduled calls", Icons.Outlined.Schedule, if (exactAlarmsAllowed) "Ready" else "Allow",
+                    detail = "Allow exact alarms for scheduled calls.", divider = false, action = onOpenExactAlarmSettings)
+            }
+        }
+        "name" -> PilotSheet("Your name", close) {
+            var draft by remember { mutableStateOf(owner) }
+            OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name callers will hear") })
+            Button(onClick = { owner = draft.trim(); close() }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        }
+        "keys" -> PilotSheet("Connect Jarvis", close) {
+            var gemini by remember { mutableStateOf(key) }
+            var groq by remember { mutableStateOf(optionalKey) }
+            OutlinedTextField(gemini, { gemini = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Gemini API key") },
+                visualTransformation = PasswordVisualTransformation())
+            OutlinedTextField(groq, { groq = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Groq API key (optional)") },
+                visualTransformation = PasswordVisualTransformation())
+            Button(enabled = gemini.isNotBlank(), onClick = {
+                key = gemini.trim()
+                optionalKey = groq.trim()
+                saveConnection()
+                close()
+            }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        }
+        "voice" -> RelayModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface) {
+            GeminiVoicePickerSheetContent(voice, owner, { voice = it }, close)
+        }
+        "style" -> PilotSheet("Personality", close) {
+            PilotGroup {
+                choices.forEach { option ->
+                    PilotRow(option.name, Icons.Outlined.AutoAwesome, selected = option.id == profileId) {
+                        profileId = option.id
+                        close()
                     }
                 }
-                Button(
-                    enabled = !isSavingWizard,
-                    onClick = {
-                        if (currentStep < 3) {
-                            if (currentStep == 1) {
-                                AiSettingsStore.updateApiKeys(context, geminiKeyInput, groqKeyInput)
-                            } else if (currentStep == 2) {
-                                val active = AiVaultStore.getActivePersona(context)
-                                AiSettingsStore.updatePersona(
-                                    context = context,
-                                    assistantName = active.name,
-                                    ownerName = ownerNameInput,
-                                    voiceName = voiceInput,
-                                    customInstructions = active.ownerStylePrompt,
-                                )
-                                AiVaultStore.updateActivePersonaVoice(context, voiceInput)
-                            }
-                            currentStep++
-                        } else {
-                            isSavingWizard = true
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    AiSettingsStore.updateApiKeys(context, geminiKeyInput, groqKeyInput)
-                                    val activeNow = AiVaultStore.getActivePersona(context)
-                                    AiSettingsStore.updatePersona(
-                                        context = context,
-                                        assistantName = activeNow.name,
-                                        ownerName = ownerNameInput,
-                                        voiceName = voiceInput,
-                                        customInstructions = activeNow.ownerStylePrompt,
-                                    )
-                                    AiVaultStore.updateActivePersonaVoice(context, voiceInput)
-                                    val importedPersonas = AiVaultStore.importPersonaTemplates(context, selectedPersonaTemplates)
-                                    if (createCustomPersona && customPersonaName.isNotBlank() && customPersonaPrompt.isNotBlank()) {
-                                        AiVaultStore.createOrUpdatePersona(
-                                            context = context,
-                                            name = customPersonaName,
-                                            ownerStylePrompt = customPersonaPrompt,
-                                            defaultLanguage = customPersonaLang,
-                                            activateNow = true,
-                                        )
-                                    }
-                                    val importedGroups = AiVaultStore.importGroupTemplates(
-                                        context = context,
-                                        groupNames = selectedGroupNames,
-                                        familyRingInBusy = familyRingInBusy,
-                                        facultiesFormalEnglish = facultiesFormalEnglish,
-                                    )
-                                    var syncedContactsTotal = 0
-                                    groupAssignments.forEach { (gName, cList) ->
-                                        if (gName in selectedGroupNames && cList.isNotEmpty()) {
-                                            val pairs = cList.mapNotNull { c ->
-                                                val ph = c.phoneNumbers.firstOrNull()?.normalizedNumber
-                                                    ?.takeIf { it.isNotBlank() }
-                                                    ?: c.phoneNumbers.firstOrNull()?.value
-                                                    ?: return@mapNotNull null
-                                                c.name.ifBlank { ph } to ph
-                                            }
-                                            AiVaultStore.addMembersToGroup(context, gName, pairs)
-                                            syncedContactsTotal += ContactCategoryHelper.assignContactsToGroup(
-                                                context = context,
-                                                contactIds = cList.map { it.contactId.toLong() },
-                                                groupTitle = gName,
-                                            )
-                                        }
-                                    }
-                                    AiVaultStore.markSetupWizardCompleted(context, true)
-                                    AiVaultStore.appendChatMessage(
-                                        context = context,
-                                        isUser = false,
-                                        text = buildString {
-                                            append("All systems ready, Sir. ")
-                                            if (importedPersonas.isNotEmpty()) {
-                                                append("Imported ${importedPersonas.size} personas. ")
-                                            }
-                                            if (importedGroups.isNotEmpty()) {
-                                                append("Configured ${importedGroups.size} caller groups")
-                                                if (syncedContactsTotal > 0) append(" ($syncedContactsTotal synced to Contacts)")
-                                                append(". ")
-                                            }
-                                            append("You can ask me anytime to find contacts (e.g. \"List contacts with College as last name\"), select numbered contacts into a group (\"Select 1-5 and 7,8 as College group\"), create custom personas, or schedule calls.")
-                                        },
-                                        actionBadges = listOfNotNull(
-                                            importedPersonas.takeIf { it.isNotEmpty() }?.let { "${it.size} personas imported" },
-                                            importedGroups.takeIf { it.isNotEmpty() }?.let { "${it.size} groups ready" },
-                                        ),
-                                    )
-                                }
-                                isSavingWizard = false
-                                onFinishAndOpenChat()
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(includeCommon, { includeCommon = it })
+                Text("Keep the suggested personalities in Jarvis")
+            }
+            Text("You can create your own in Jarvis under Personality.", style = RelayTextTokens.bodyMd)
+        }
+        "language" -> PilotSheet("Language", close) {
+            PilotGroup {
+                GroupLanguage.entries.forEach { lang ->
+                    PilotRow(if (lang == GroupLanguage.ADAPTIVE) "Match the caller" else lang.label, Icons.Outlined.Language, selected = language == lang) { language = lang; close() }
+                }
+            }
+        }
+        "people" -> PilotSheet("Choose contacts", close) {
+            var query by remember { mutableStateOf("") }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                templates.forEach { template ->
+                    FilterChip(assignmentGroup == template.name, { assignmentGroup = template.name }, { Text(template.name) })
+                }
+            }
+            RelaySearchBar(query, { query = it }, placeholder = "Search contacts")
+            if (contacts.isEmpty()) TextButton(onClick = onRequestPermissions) { Text("Allow contact access") }
+            else {
+                val matches = contacts.filter { it.phoneNumbers.isNotEmpty() && (it.name.contains(query, true) ||
+                    it.phoneNumbers.any { phone -> phone.value.contains(query) }) }
+                val selected = assignments[assignmentGroup].orEmpty()
+                Text("Adds selected contacts to the $assignmentGroup group in your phone and Jarvis.", style = RelayTextTokens.bodyMd)
+                Box(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    LazyColumn {
+                        items(matches) { contact ->
+                            val added = selected.any { it.contactId == contact.contactId }
+                            PilotRow(contact.name, Icons.Outlined.Person, selected = added) {
+                                assignments[assignmentGroup] = if (added) selected.filterNot { it.contactId == contact.contactId } else selected + contact
                             }
                         }
-                    },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier.defaultMinSize(minHeight = 46.dp),
-                ) {
-                    Text(
-                        text = if (currentStep < 3) "Next" else "Finish & Open Jarvis Chat",
-                        style = RelayTextTokens.labelLg,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    }
                 }
+                Button(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Done") }
             }
         }
     }
 }
 
 @Composable
-private fun WizardCheckCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    ready: Boolean,
-    actionLabel: String,
-    onAction: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (ready) RelayTheme.colors.successContainer else RelayTheme.colors.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (ready) RelayTheme.colors.onSuccessContainer else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = RelayTextTokens.titleMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = RelayTextTokens.bodySm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Surface(
-                onClick = onAction,
-                shape = CircleShape,
-                color = if (ready) RelayTheme.colors.surfaceContainerLowest else MaterialTheme.colorScheme.primary,
-            ) {
-                Text(
-                    text = actionLabel,
-                    style = RelayTextTokens.labelMd,
-                    color = if (ready) RelayTheme.colors.onSuccessContainer else MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WizardField(
-    label: String,
-    placeholder: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = RelayTextTokens.labelSm, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = RelayTheme.colors.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                if (value.isEmpty()) {
-                    Text(placeholder, style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    textStyle = RelayTextTokens.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
+private fun SetupTitle(title: String, description: String) {
+    Text(title, style = RelayTextTokens.displayLgMobile, textAlign = TextAlign.Center)
+    Text(description, style = RelayTextTokens.bodyLg, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
 }

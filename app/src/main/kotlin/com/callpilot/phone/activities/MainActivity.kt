@@ -270,6 +270,10 @@ class MainActivity : SimpleActivity() {
                                 viewModel.selectTab(RelayTab.ASSISTANT)
                                 openAiBridgeSetupTrigger.value = System.currentTimeMillis()
                             },
+                            onFinish = {
+                                showFullScreenOnboardingState.value = false
+                                viewModel.selectTab(RelayTab.ASSISTANT)
+                            },
                             onFinishAndOpenChat = {
                                 showFullScreenOnboardingState.value = false
                                 viewModel.selectTab(RelayTab.ASSISTANT)
@@ -298,20 +302,6 @@ class MainActivity : SimpleActivity() {
                                 selectedTab = uiState.selectedTab,
                                 onTabSelected = { tab -> viewModel.selectTab(tab) },
                             )
-                        },
-                        floatingActionButton = {
-                            if (uiState.selectedTab == RelayTab.RECENT || uiState.selectedTab == RelayTab.CONTACTS) {
-                                FloatingActionButton(
-                                    onClick = { viewModel.openKeypadSheet() },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Dialpad,
-                                        contentDescription = "Open keypad",
-                                    )
-                                }
-                            }
                         },
                     ) { innerPadding ->
                         Column(
@@ -453,7 +443,7 @@ class MainActivity : SimpleActivity() {
                                         listState = assistantListState,
                                         showBottomHeroDock = false,
                                         onOpenSettings = ::openSettingsScreen,
-                                        onOpenKeypad = { viewModel.openKeypadSheet() },
+                                        onOpenKeypad = { viewModel.selectTab(RelayTab.KEYPAD) },
                                         onSelectMode = { mode ->
                                             viewModel.setAssistantMode(mode)
                                         },
@@ -576,7 +566,7 @@ class MainActivity : SimpleActivity() {
                                     pendingSchedulesCount = pendingSchedulesCount,
                                     isCallActive = aiSessionState.isSelfCall,
                                     activeExpiresAtMs = uiState.activeModeExpiresAtMs,
-                                    visible = !uiState.isKeypadSheetOpen && uiState.selectedTab != RelayTab.KEYPAD,
+                                    visible = aiSessionState.isSelfCall && !uiState.isKeypadSheetOpen && uiState.selectedTab != RelayTab.KEYPAD,
                                     onSelfCallClick = { launchSelfCallFlow(uiState.assistantMode) },
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
@@ -789,7 +779,7 @@ class MainActivity : SimpleActivity() {
             preset = viewModel.uiState.value.assistantMode,
         )
         if (!armed) {
-            toast("Add Gemini API key in Settings → AI Engines first", Toast.LENGTH_LONG)
+            toast("Connect Jarvis in Settings → Advanced first", Toast.LENGTH_LONG)
         } else {
             lastCallTapElapsedMs = SystemClock.elapsedRealtime()
             startCallIntent(cleanNum, forceSimSelector = false)
@@ -905,7 +895,7 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun openCallHistoryDetails(call: RecentCall) {
-        Intent(this, ContactCallHistoryActivity::class.java).apply {
+        Intent(this, ContactFullHistoryActivity::class.java).apply {
             putExtra(ContactCallHistoryActivity.EXTRA_CALL_ID, call.id)
             putExtra(ContactCallHistoryActivity.EXTRA_PHONE_NUMBER, call.phoneNumber)
             putExtra(ContactCallHistoryActivity.EXTRA_NAME, call.name)

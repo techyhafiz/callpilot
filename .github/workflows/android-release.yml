@@ -1,0 +1,91 @@
+name: CallPilot release build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'gradle.properties'
+      - '.github/workflows/android-release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Add a Maven Central fallback for the runner
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central.gradle" <<'GRADLE'
+          settingsEvaluated { settings ->
+              def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = uri(central) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(central) }
+          }
+          GRADLE
+      - name: Build the optimised Core release without API keys
+        run: bash gradlew -PstripApiKeys=true :app:assembleCoreRelease --console=plain
+      - name: Check application ID, version, alignment and signing input
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk=(app/build/outputs/apk/core/release/*-unsigned.apk)
+          test "${#apk[@]}" = 1 && test -f "${apk[0]}"
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep '^package:' "$RUNNER_TEMP/badging"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          mkdir -p dist
+          cp "$apk" dist/CallPilot-core-release-unsigned.apk
+          python3 - <<'PY'
+          import hashlib, struct
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          settings = dict(line.split("=", 1) for line in Path("gradle.properties").read_text().splitlines()
+                          if "=" in line and not line.startswith("#"))
+          import os
+          pkg = (Path(os.environ["RUNNER_TEMP"]) / "badging").read_text().splitlines()[0]
+          for field, key in [("name", "APP_ID"), ("versionCode", "VERSION_CODE"), ("versionName", "VERSION_NAME")]:
+              if f"{field}='{settings[key]}'" not in pkg:
+                  raise ValueError("Unexpected " + field)
+          apk = Path("dist/CallPilot-core-release-unsigned.apk")
+          with ZipFile(apk) as archive:
+              directory = archive.start_dir
+              if archive.testzip() is not None:
+                  raise ValueError("Corrupt APK")
+          data = apk.read_bytes()
+          eocd = data.rfind(b"PK\x05\x06")
+          assert eocd > directory and struct.unpack_from("<I", data, eocd + 16)[0] == directory
+          # APK Signature Scheme v2 content digest for signing outside the build runner.
+          chunks = []
+          for start, end in [(0, directory), (directory, eocd), (eocd, len(data))]:
+              for pos in range(start, end, 1 << 20):
+                  part = data[pos:min(end, pos + (1 << 20))]
+                  chunks.append(hashlib.sha256(struct.pack("<BI", 0xa5, len(part)) + part).digest())
+          digest = hashlib.sha256(struct.pack("<BI", 0x5a, len(chunks)) + b"".join(chunks))
+          print("Unsigned APK SHA256", hashlib.sha256(data).hexdigest())
+          print("APK v2 digest", digest.hexdigest())
+          print("Directory offset", directory)
+          PY
+      - name: Run unit and Robolectric tests
+        run: bash gradlew -PstripApiKeys=true -ProbolectricRepository=https://maven-central.storage-download.googleapis.com/maven2 :app:testCoreDebugUnitTest --console=plain
+      - name: Save the release build for offline signing
+        uses: actions/upload-artifact@v7
+        with:
+          name: CallPilot-core-release-unsigned
+          path: dist/*.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

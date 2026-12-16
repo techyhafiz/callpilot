@@ -1,10 +1,14 @@
 package com.callpilot.phone.ui.main
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import com.callpilot.phone.ui.components.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
+import com.callpilot.phone.ai.GroupLanguage
+import com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,8 +18,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +44,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.Role
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -53,16 +54,10 @@ import android.speech.SpeechRecognizer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.CallEnd
-import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckCircleOutline
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
@@ -71,18 +66,12 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.HourglassTop
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,7 +100,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -122,33 +110,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.R
 import com.callpilot.phone.ai.AiCallSessionManager
 import com.callpilot.phone.ai.AiCommandAndSummaryClient
-import com.callpilot.phone.ai.AiMemoryRule
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.MemoryScope
 import com.callpilot.phone.ai.ScheduledAiCall
-import com.callpilot.phone.ai.ScheduledAiCallReceiver
 import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.ScheduledCallStatus
 import com.callpilot.phone.ai.bridge.BridgeHealth
-import com.callpilot.phone.ai.bridge.BridgeStatus
 import com.callpilot.phone.ai.bridge.health
 import com.callpilot.phone.ai.stt.IndicConformerManager
-import com.callpilot.phone.ai.stt.IndicModelState
 import com.callpilot.phone.ui.ai.AddMemoryRuleSheetContent
 import com.callpilot.phone.ui.ai.AiMicWavTestBenchSheetContent
 import com.callpilot.phone.ui.ai.AiSetupAndPersonaSheetContent
 import com.callpilot.phone.ui.ai.JarvisFullChatSheetContent
-import com.callpilot.phone.ui.ai.ManualScheduleCallSheetContent
 import com.callpilot.phone.ui.ai.PersonaStudioSheetContent
 import com.callpilot.phone.ui.ai.PhonexaSetupWizardSheetContent
 import com.callpilot.phone.ui.ai.ScheduledCallReviewSheetContent
-import com.callpilot.phone.ui.components.RelayAdaptiveButtonRow
 import com.callpilot.phone.ui.components.RelayAvatar
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
 import com.callpilot.phone.ui.components.RelaySettingsIconButton
-import com.callpilot.phone.ui.components.RelayUnderDevelopmentBadge
-import com.callpilot.phone.ui.components.RelayUnderDevelopmentDialog
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayDimens
 import com.callpilot.phone.ui.theme.RelayTextTokens
@@ -235,6 +215,7 @@ fun AssistantScreen(
     var showTestBenchSheet by remember { mutableStateOf(false) }
     var showAiSetupSheet by remember { mutableStateOf(false) }
     var showSetupWizardSheet by remember { mutableStateOf(false) }
+    var memoryScope by remember { mutableStateOf(MemoryScope.CONTACT_SPECIFIC) }
     var showAddMemorySheet by remember { mutableStateOf(false) }
     var showScheduleCallSheet by remember { mutableStateOf(false) }
     var showFullJarvisChat by remember { mutableStateOf(false) }
@@ -244,6 +225,7 @@ fun AssistantScreen(
     var showMemorySheet by remember { mutableStateOf(false) }
     var showPersonasSheet by remember { mutableStateOf(false) }
     var showGroupsQuickSheet by remember { mutableStateOf(false) }
+    var modeForReview by remember { mutableStateOf<com.callpilot.phone.ai.ScheduledModeRule?>(null) }
     var reviewingSchedule by remember { mutableStateOf<ScheduledAiCall?>(null) }
 
     val wizardTriggerTick by (showWizardTriggerFlow?.collectAsStateWithLifecycle()
@@ -482,856 +464,309 @@ fun AssistantScreen(
                 )
         }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+    var showVoices by remember { mutableStateOf(false) }
+    var showLanguages by remember { mutableStateOf(false) }
+    var showModes by remember { mutableStateOf(false) }
+    var showTiming by remember { mutableStateOf(false) }
+    var scheduleLater by remember { mutableStateOf(false) }
+    val mode = uiState.assistantMode
+    val showAnsweringMode = uiState.showJarvisModeBar || mode != AssistantMode.OFF
+    val expiresAt = maxOf(uiState.activeModeExpiresAtMs, modeSchedState.activeExpiresAtMs)
+    val activeVoice = if (activePersona.isLockedDefault) aiSettings.voiceName else activePersona.voiceName
+    val openSchedule: (Boolean) -> Unit = { later ->
+        scheduleLater = later
+        showTiming = false
+        showModes = false
+        modeScheduleSeed = mode.takeUnless { it == AssistantMode.OFF } ?: AssistantMode.BUSY
+        showModeScheduleSheet = true
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxSize().callPilotBackground().relayTopBarInsets().testTag("jarvis_list"),
+        state = listState,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            // Calm Header: Active Persona pill + Call Bridge health badge on left, Settings gear on right
-            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        item("heading") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(com.callpilot.phone.R.drawable.callpilot_logo), null, Modifier.size(36.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(aiSettings.assistantName.ifBlank { "Jarvis" }, Modifier.weight(1f), style = RelayTextTokens.displayLgMobile)
+                RelaySettingsIconButton(onClick = onOpenSettings)
+            }
+        }
+        item("conversation") {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                JarvisOrb(146.dp, Modifier.padding(vertical = 10.dp).clip(CircleShape)
+                    .semantics { contentDescription = if (aiState.isSelfCall) "Resume voice chat" else "Start voice chat" }
+                    .clickable(role = Role.Button, onClick = onStartSelfCall))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .relayTopBarInsets()
-                        .padding(horizontal = RelayDimens.pageMargin)
-                        .padding(top = 12.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.callpilot_logo),
-                            contentDescription = "CallPilot",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .width(34.dp)
-                                .height(19.dp),
-                        )
-                        Surface(
-                            onClick = { showPersonasSheet = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                            modifier = Modifier.weight(1f, fill = false),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = activePersona.name,
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                                    contentDescription = "Switch persona",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-
-                        val bridgeHealth = bridgeState.health
-                        val (bridgeDotColor, bridgeContainer, bridgeTextColor, bridgeLabel) = when {
-                            bridgeState.status == BridgeStatus.STARTING_BRIDGE -> listOf(
-                                MaterialTheme.colorScheme.tertiary,
-                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
-                                MaterialTheme.colorScheme.onTertiaryContainer,
-                                "Starting...",
-                            )
-                            bridgeHealth == BridgeHealth.BROKEN -> listOf(
-                                MaterialTheme.colorScheme.error,
-                                MaterialTheme.colorScheme.errorContainer,
-                                MaterialTheme.colorScheme.onErrorContainer,
-                                "Bridge Broken",
-                            )
-                            bridgeHealth == BridgeHealth.ON -> listOf(
-                                RelayTheme.colors.success,
-                                RelayTheme.colors.successContainer,
-                                RelayTheme.colors.onSuccessContainer,
-                                "Bridge ON",
-                            )
-                            else -> listOf(
-                                MaterialTheme.colorScheme.tertiary,
-                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                                MaterialTheme.colorScheme.onTertiaryContainer,
-                                "Bridge OFF",
-                            )
-                        }
-                        Surface(
-                            onClick = { showAiSetupSheet = true },
-                            shape = CircleShape,
-                            color = bridgeContainer as Color,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(bridgeDotColor as Color),
-                                )
-                                Text(
-                                    text = bridgeLabel as String,
-                                    style = RelayTextTokens.labelSm,
-                                    color = bridgeTextColor as Color,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+                    Button(onClick = onStartSelfCall, modifier = Modifier.weight(1.8f).heightIn(min = 52.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
+                        Icon(Icons.Outlined.Mic, null, Modifier.size(21.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (aiState.isSelfCall) "Return to call" else "Talk to ${aiSettings.assistantName}", style = RelayTextTokens.titleMd)
                     }
-                    RelaySettingsIconButton(onClick = onOpenSettings)
-                }
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface),
-                contentPadding = PaddingValues(
-                    start = RelayDimens.pageMargin,
-                    end = RelayDimens.pageMargin,
-                    top = 6.dp,
-                    bottom = if (showBottomHeroDock) 12.dp else 104.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Zone 1: Larger Mode Capsules (2-column grid, zero horizontal scroll)
-                if (uiState.showJarvisModeBar) {
-                    item(key = "modes_card") {
-                        val modePolicy = AiSettingsStore.policyForMode(
-                            uiState.assistantMode,
-                            aiSettings.ownerName,
-                        )
-                        val modeSubtitles = remember {
-                            mapOf(
-                                AssistantMode.BUSY to "Screen calls",
-                                AssistantMode.DRIVING to "Urgent alerts",
-                                AssistantMode.SLEEPING to "Quiet guard",
-                                AssistantMode.EXAM to "Strict DND",
-                                AssistantMode.LECTURE to "Mute rings",
-                                AssistantMode.OFF to "AI paused",
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = RelayTheme.colors.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            shadowElevation = 1.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                val nowModeMs = System.currentTimeMillis()
-                                val effectiveExpiresAtMs = maxOf(uiState.activeModeExpiresAtMs, modeSchedState.activeExpiresAtMs)
-                                val effectiveRevertTo = if (uiState.activeModeExpiresAtMs > 0L) uiState.activeModeRevertTo else modeSchedState.activeRevertTo
-                                val upcomingModeSchedules = (uiState.scheduledModes + modeSchedState.scheduledModes).distinctBy { it.id }
-                                val timerActive = uiState.assistantMode != AssistantMode.OFF && effectiveExpiresAtMs > nowModeMs
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = "Mode",
-                                            style = RelayTextTokens.titleMd,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Surface(
-                                            onClick = {
-                                                modeScheduleSeed = if (uiState.assistantMode == AssistantMode.OFF) {
-                                                    AssistantMode.BUSY
-                                                } else {
-                                                    uiState.assistantMode
-                                                }
-                                                showModeScheduleSheet = true
-                                            },
-                                            shape = CircleShape,
-                                            color = RelayTheme.colors.surfaceContainerLow,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                                        ) {
-                                            Text(
-                                                text = if (upcomingModeSchedules.isNotEmpty()) {
-                                                    "Schedule (${upcomingModeSchedules.size})"
-                                                } else {
-                                                    "Schedule"
-                                                },
-                                                style = RelayTextTokens.labelSm,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            modeScheduleSeed = if (uiState.assistantMode == AssistantMode.OFF) {
-                                                AssistantMode.BUSY
-                                            } else {
-                                                uiState.assistantMode
-                                            }
-                                            showModeScheduleSheet = true
-                                        },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                uiState.assistantMode == AssistantMode.OFF -> "Off"
-                                                timerActive -> "${uiState.assistantMode.label} • ${com.callpilot.phone.ai.ModeScheduleManager.formatRemainingShort(effectiveExpiresAtMs, nowModeMs)}"
-                                                else -> "${uiState.assistantMode.label} • Until off"
-                                            },
-                                            style = RelayTextTokens.labelSm,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .selectableGroup(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    ASSISTANT_MODE_CHIPS.chunked(2).forEach { pair ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            pair.forEach { (mode, label, icon) ->
-                                                val selected = uiState.assistantMode == mode
-                                                Surface(
-                                                    shape = RoundedCornerShape(16.dp),
-                                                    color = if (selected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        RelayTheme.colors.surfaceContainerLow
-                                                    },
-                                                    border = if (selected) {
-                                                        null
-                                                    } else {
-                                                        BorderStroke(
-                                                            1.dp,
-                                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                                        )
-                                                    },
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .defaultMinSize(minHeight = 48.dp)
-                                                        .clip(RoundedCornerShape(16.dp))
-                                                        .selectable(
-                                                            selected = selected,
-                                                            role = Role.RadioButton,
-                                                            onClick = { onSelectMode(mode) },
-                                                        ),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = icon,
-                                                            contentDescription = null,
-                                                            tint = if (selected) {
-                                                                MaterialTheme.colorScheme.onPrimary
-                                                            } else {
-                                                                MaterialTheme.colorScheme.primary
-                                                            },
-                                                            modifier = Modifier.size(19.dp),
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = label,
-                                                                style = RelayTextTokens.labelLg,
-                                                                color = if (selected) {
-                                                                    MaterialTheme.colorScheme.onPrimary
-                                                                } else {
-                                                                    MaterialTheme.colorScheme.onSurface
-                                                                },
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                            Text(
-                                                                text = modeSubtitles[mode].orEmpty(),
-                                                                style = RelayTextTokens.labelSm,
-                                                                color = if (selected) {
-                                                                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                                                                } else {
-                                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                                },
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Non-blocking single-row 1-tap Duration Bar ("Until off" or timed auto-revert)
-                                if (uiState.assistantMode != AssistantMode.OFF) {
-                                    val approxRemainingMins = if (timerActive) {
-                                        ((effectiveExpiresAtMs - nowModeMs + 30_000L) / 60_000L).toInt()
-                                    } else {
-                                        0
-                                    }
-                                    val quickDurations = remember {
-                                        listOf(
-                                            Triple("Until off", null, 1.38f),
-                                            Triple("30m", 30, 0.92f),
-                                            Triple("1h", 60, 0.85f),
-                                            Triple("2h", 120, 0.85f),
-                                            Triple("Custom", -1, 1.15f),
-                                        )
-                                    }
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = if (timerActive) {
-                                                    "For how long? • Ends ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(effectiveExpiresAtMs, nowModeMs)} -> ${effectiveRevertTo.label}"
-                                                } else {
-                                                    "For how long?"
-                                                },
-                                                style = RelayTextTokens.labelSm,
-                                                color = if (timerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            if (timerActive) {
-                                                Text(
-                                                    text = "Clear timer",
-                                                    style = RelayTextTokens.labelSm,
-                                                    color = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier
-                                                        .clickable {
-                                                            onClearModeTimer?.invoke()
-                                                                ?: com.callpilot.phone.ai.ModeScheduleManager.clearActiveTimer(context)
-                                                        }
-                                                        .padding(start = 8.dp),
-                                                )
-                                            }
-                                        }
-                                        RelayAdaptiveButtonRow(
-                                            horizontalSpacing = 5.dp,
-                                            verticalSpacing = 6.dp,
-                                            equalizeWhenSingleRow = false,
-                                        ) {
-                                            quickDurations.forEach { (dLabel, dMins, _) ->
-                                                val isCustom = dMins == -1
-                                                val picked = when {
-                                                    dMins == null -> !timerActive
-                                                    isCustom -> timerActive && approxRemainingMins !in listOf(29, 30, 31, 59, 60, 61, 119, 120, 121)
-                                                    else -> timerActive && kotlin.math.abs(approxRemainingMins - dMins) <= 2
-                                                }
-                                                Surface(
-                                                    onClick = {
-                                                        when {
-                                                            dMins == null -> {
-                                                                onClearModeTimer?.invoke()
-                                                                    ?: com.callpilot.phone.ai.ModeScheduleManager.clearActiveTimer(context)
-                                                            }
-                                                            isCustom -> {
-                                                                modeScheduleSeed = uiState.assistantMode
-                                                                showModeScheduleSheet = true
-                                                            }
-                                                            else -> {
-                                                                onSelectModeWithTimer?.invoke(
-                                                                    uiState.assistantMode,
-                                                                    dMins,
-                                                                    effectiveRevertTo,
-                                                                ) ?: com.callpilot.phone.ai.ModeScheduleManager.activateMode(
-                                                                    context = context,
-                                                                    mode = uiState.assistantMode,
-                                                                    durationMinutes = dMins,
-                                                                    revertTo = effectiveRevertTo,
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                    shape = CircleShape,
-                                                    color = if (picked) {
-                                                        MaterialTheme.colorScheme.secondaryContainer
-                                                    } else {
-                                                        RelayTheme.colors.surfaceContainerLow
-                                                    },
-                                                    border = BorderStroke(
-                                                        1.dp,
-                                                        if (picked) {
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                                        },
-                                                    ),
-                                                    modifier = Modifier.defaultMinSize(minHeight = 32.dp),
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Text(
-                                                            text = dLabel,
-                                                            style = RelayTextTokens.labelSm,
-                                                            color = if (picked) {
-                                                                MaterialTheme.colorScheme.primary
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSurface
-                                                            },
-                                                            maxLines = 1,
-                                                            softWrap = false,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = if (modePolicy.autoAnswerAfter3s) {
-                                        "${modePolicy.shortSummary} Auto-answers after 3s."
-                                    } else {
-                                        modePolicy.shortSummary
-                                    },
-                                    style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Zone 2: Spacious 2-Column Action Capsules (zero horizontal scroll)
-                item(key = "quick_pills_strip") {
-                    val capsules = listOf(
-                        Triple(
-                            Icons.Outlined.AutoAwesome,
-                            "Ask AI to call" to "Direct AI call",
-                            true,
-                        ) to { showAskAiSheet = true },
-                        Triple(
-                            Icons.Outlined.Psychology,
-                            "Train Jarvis" to "${trainingRules.size} rule${if (trainingRules.size == 1) "" else "s"} • Aliases",
-                            true,
-                        ) to { showTrainingStudioSheet = true },
-                        Triple(
-                            Icons.Outlined.RecordVoiceOver,
-                            "Personas (${personas.size})" to AiVaultStore.effectiveVoiceName(context, activePersona),
-                            false,
-                        ) to { showPersonasSheet = true },
-                        Triple(
-                            Icons.Outlined.GroupAdd,
-                            "Groups (${callerGroups.size})" to "Rules & VIPs",
-                            false,
-                        ) to { showGroupsQuickSheet = true },
-                        Triple(
-                            Icons.Outlined.AutoAwesome,
-                            "Memory (${memories.size})" to "Encrypted facts",
-                            false,
-                        ) to { showMemorySheet = true },
-                        Triple(
-                            Icons.Outlined.Schedule,
-                            "Schedules ($pendingSchedulesCount)" to "Planned AI calls",
-                            false,
-                        ) to { showSchedulesSheet = true },
-                    )
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val capsuleCols = if (maxWidth < 310.dp) 1 else 2
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            capsules.chunked(capsuleCols).forEach { rowCapsules ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    rowCapsules.forEach { (meta, onClickAction) ->
-                                        val (icon, labels, filled) = meta
-                                        val (titleText, subText) = labels
-                                        Surface(
-                                            onClick = onClickAction,
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = if (filled) {
-                                                MaterialTheme.colorScheme.secondaryContainer
-                                            } else {
-                                                RelayTheme.colors.surfaceContainerLowest
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (filled) {
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                                } else {
-                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                                },
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .defaultMinSize(minHeight = 56.dp),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = if (filled) {
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                                    } else {
-                                                        RelayTheme.colors.surfaceContainerLow
-                                                    },
-                                                    modifier = Modifier.size(34.dp),
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = icon,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                    }
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = titleText,
-                                                        style = RelayTextTokens.labelLg,
-                                                        color = if (filled) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurface
-                                                        },
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = subText,
-                                                        style = RelayTextTokens.labelSm,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (capsuleCols == 2 && rowCapsules.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
+                    FilledTonalButton(onClick = { showFullJarvisChat = true }, modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
+                        Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(19.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Chat", style = RelayTextTokens.titleMd)
                     }
                 }
             }
-            if (showBottomHeroDock) {
-                val effectiveExpiresAtMsForDock = maxOf(
-                    uiState.activeModeExpiresAtMs,
-                    modeSchedState.activeExpiresAtMs,
-                )
-                JarvisFloatingDock(
-                    assistantName = aiSettings.assistantName,
-                    activeMode = uiState.assistantMode,
-                    isOnJarvisTab = true,
-                    voiceName = AiVaultStore.effectiveVoiceName(context, activePersona),
-                    attentionCount = attentionCount,
-                    pendingSchedulesCount = pendingSchedulesCount,
-                    isCallActive = aiState.isSelfCall,
-                    activeExpiresAtMs = effectiveExpiresAtMsForDock,
-                    onSelfCallClick = onStartSelfCall,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+        }
+        if (aiSettings.geminiApiKey.isBlank() || bridgeState.health == BridgeHealth.BROKEN) {
+            item("connection") {
+                PilotGroup {
+                    PilotRow(if (aiSettings.geminiApiKey.isBlank()) "Connect Jarvis" else "Check call audio",
+                        Icons.Outlined.Link, divider = false) { showAiSetupSheet = true }
+                }
+            }
+        }
+        item("calls") {
+            PilotHeading("Calls", "Schedule") { showSchedulesSheet = true }
+            PilotGroup {
+                PilotRow("Call for me", Icons.Outlined.PhoneInTalk, divider = showAnsweringMode || pendingSchedulesCount > 0) {
+                    showAskAiSheet = true
+                }
+                if (showAnsweringMode) {
+                    PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, mode.label,
+                        detail = if (expiresAt > System.currentTimeMillis()) "Until ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(expiresAt))}" else null,
+                        divider = pendingSchedulesCount > 0) { showModes = true }
+                }
+                if (pendingSchedulesCount > 0) {
+                    PilotRow("Scheduled calls", Icons.Outlined.Event, pendingSchedulesCount.toString(), divider = false) {
+                        showSchedulesSheet = true
+                    }
+                }
+            }
+        }
+        item("personalise") {
+            PilotHeading("Personalise", "Memory") { showMemorySheet = true }
+            PilotGroup {
+                PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(activeVoice)) { showVoices = true }
+                PilotRow("Personality", Icons.Outlined.Psychology, activePersona.name) { showPersonasSheet = true }
+                PilotRow("Language", Icons.Outlined.Language, if (activePersona.defaultLanguage == GroupLanguage.ADAPTIVE) "Match the caller" else activePersona.defaultLanguage.label, divider = false) { showLanguages = true }
+            }
+        }
+        item("tools") {
+            PilotHeading("Manage")
+            PilotGroup {
+                if (!showAnsweringMode) PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, mode.label) { showModes = true }
+                PilotRow("Teach Jarvis", Icons.Outlined.School) { showTrainingStudioSheet = true }
+                PilotRow("Caller groups", Icons.Outlined.GroupAdd, callerGroups.size.toString()) { showGroupsQuickSheet = true }
+                PilotRow("Connection and audio", Icons.Outlined.Hearing) { showAiSetupSheet = true }
+                PilotRow("Test a call", Icons.Outlined.Mic, divider = false) { showTestBenchSheet = true }
+            }
+        }
+    }
+
+    if (showVoices) {
+        RelayModalBottomSheet(onDismissRequest = { showVoices = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface) {
+            GeminiVoicePickerSheetContent(
+                initialVoiceId = activeVoice, ownerName = aiSettings.ownerName,
+                onSelectVoice = { AiVaultStore.updateActivePersonaVoice(context, it) },
+                onDismiss = { showVoices = false },
+            )
+        }
+    }
+    if (showLanguages) {
+        PilotSheet("Language", { showLanguages = false }) {
+            PilotGroup {
+                GroupLanguage.entries.forEach { choice ->
+                    PilotRow(if (choice == GroupLanguage.ADAPTIVE) "Match the caller" else choice.label,
+                        Icons.Outlined.Language, selected = activePersona.defaultLanguage == choice,
+                        divider = choice != GroupLanguage.entries.last()) {
+                        AiVaultStore.updateActivePersonaLanguage(context, choice)
+                        showLanguages = false
+                    }
+                }
+            }
+            Text("Caller and group preferences take priority.", style = RelayTextTokens.bodyMd)
+        }
+    }
+    if (showModes) {
+        PilotSheet("Answering mode", { showModes = false }) {
+            PilotGroup {
+                ASSISTANT_MODE_CHIPS.sortedBy { it.first != AssistantMode.OFF }.forEach { (choice, label, icon) ->
+                    val detail = when (choice) {
+                        AssistantMode.OFF -> "Jarvis answers only when you ask."
+                        AssistantMode.BUSY -> "Takes messages. Only urgent calls reach you."
+                        AssistantMode.DRIVING -> "Keeps calls brief. Urgent calls only."
+                        AssistantMode.SLEEPING -> "Speaks softly. Only emergencies reach you."
+                        AssistantMode.EXAM -> "No interruptions, even for emergencies."
+                        AssistantMode.LECTURE -> "Says you’re in class. Emergencies only."
+                    }
+                    PilotRow(label, icon, detail = detail, selected = mode == choice, divider = choice != AssistantMode.LECTURE) {
+                        if (mode != choice) onSelectMode(choice)
+                        showModes = false
+                        showTiming = choice != AssistantMode.OFF
+                    }
+                }
+            }
+            Text("In an active mode, Jarvis answers after 3 seconds. Caller rules still apply.", style = RelayTextTokens.bodyMd)
+            if (expiresAt > System.currentTimeMillis() && mode != AssistantMode.OFF) {
+                TextButton(onClick = {
+                    onClearModeTimer?.invoke() ?: onSelectMode(mode)
+                    showModes = false
+                }) { Text("Clear timer") }
+            }
+            TextButton(onClick = { openSchedule(true) }) { Text("Schedule a mode") }
+        }
+    }
+    if (showTiming) {
+        PilotSheet("How long should ${mode.label} stay on?", { showTiming = false }) {
+            PilotGroup {
+                listOf("Until I turn it off" to null, "30 minutes" to 30, "1 hour" to 60, "2 hours" to 120).forEach { (label, minutes) ->
+                    PilotRow(label, Icons.Outlined.Schedule) {
+                        if (minutes == null) onSelectMode(mode)
+                        else onSelectModeWithTimer?.invoke(mode, minutes, AssistantMode.OFF)
+                            ?: com.callpilot.phone.ai.ModeScheduleManager.activateMode(context, mode, minutes, revertTo = AssistantMode.OFF)
+                        showTiming = false
+                    }
+                }
+                PilotRow("Custom time", Icons.Outlined.Event, divider = false) { openSchedule(false) }
             }
         }
     }
 
     if (showSchedulesSheet) {
-        val pendingSchedules = scheduledCalls
-            .filter { it.status == ScheduledCallStatus.PENDING || it.status == ScheduledCallStatus.FAILED }
-            .sortedBy { it.scheduledAtMs }
-        val exactAllowed = ScheduledAiCallScheduler.canScheduleExactAlarms(context)
-        RelayModalBottomSheet(
-            onDismissRequest = { showSchedulesSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        val pending = scheduledCalls.filter { it.status == ScheduledCallStatus.PENDING || it.status == ScheduledCallStatus.FAILED }
+        val modes = (uiState.scheduledModes + modeSchedState.scheduledModes).distinctBy { it.id }
+        val agenda = pending.map { call ->
+            ScheduleEntry(
+                call.scheduledAtMs, call.recipientName.ifBlank { call.phoneNumber }, Icons.Outlined.PhoneInTalk,
+                if (call.status == ScheduledCallStatus.FAILED) "Failed · ${call.objective}" else call.objective,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Scheduled AI Calls (${pendingSchedules.size})",
-                        style = RelayTextTokens.titleLg,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Surface(
-                        onClick = {
-                            showSchedulesSheet = false
-                            showScheduleCallSheet = true
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = "+ Schedule",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
+                showSchedulesSheet = false
+                reviewingSchedule = call
+            }
+        } + modes.map { rule ->
+            ScheduleEntry(
+                rule.startsAtMs, "${rule.mode.label} mode", Icons.Outlined.PowerSettingsNew,
+                rule.endsAtMs?.let { "Until ${ScheduledAiCallScheduler.formatScheduleTimeIst(it)}" } ?: "Until turned off",
+            ) {
+                showSchedulesSheet = false
+                modeForReview = rule
+            }
+        }
+        PilotSheet("Schedule", { showSchedulesSheet = false }) {
+            PilotGroup {
+                PilotRow("Schedule a call", Icons.Outlined.PhoneInTalk) {
+                    showSchedulesSheet = false
+                    showScheduleCallSheet = true
                 }
-                if (!exactAllowed && pendingSchedules.isNotEmpty()) {
-                    Surface(
-                        onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Tap to allow exact alarms so scheduled calls trigger at the exact minute.",
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
+                PilotRow("Schedule a mode", Icons.Outlined.PowerSettingsNew, divider = false) {
+                    showSchedulesSheet = false
+                    openSchedule(true)
                 }
-                if (pendingSchedules.isEmpty()) {
-                    Text(
-                        text = "No pending scheduled AI calls. Ask Jarvis in chat or tap + Schedule above.",
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    pendingSchedules.forEach { sched ->
-                        Surface(
-                            onClick = {
-                                showSchedulesSheet = false
-                                reviewingSchedule = sched
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (sched.status == ScheduledCallStatus.FAILED) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                RelayTheme.colors.surfaceContainerLow
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "${sched.recipientName} • ${ScheduledAiCallScheduler.formatScheduleTimeIst(sched.scheduledAtMs)}",
-                                        style = RelayTextTokens.labelMd,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = sched.objective,
-                                        style = RelayTextTokens.bodySm,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                Text(
-                                    text = "Review",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+            }
+            if (pending.isNotEmpty() && !ScheduledAiCallScheduler.canScheduleExactAlarms(context)) {
+                TextButton(onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) }) {
+                    Text("Allow exact alarms for on-time calls")
+                }
+            }
+            if (agenda.isEmpty()) {
+                Text("Nothing scheduled", style = RelayTextTokens.bodyLg, modifier = Modifier.padding(vertical = 14.dp))
+            } else {
+                PilotHeading("Upcoming (${agenda.size})")
+                PilotGroup {
+                    agenda.sortedBy { it.time }.forEachIndexed { index, entry ->
+                        PilotRow(entry.title, entry.icon,
+                            detail = "${ScheduledAiCallScheduler.formatScheduleTimeIst(entry.time)} · ${entry.detail}",
+                            divider = index < agenda.lastIndex, action = entry.open)
                     }
                 }
             }
         }
     }
+    modeForReview?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { modeForReview = null },
+            title = { Text("${rule.mode.label} mode") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Starts ${ScheduledAiCallScheduler.formatScheduleTimeIst(rule.startsAtMs)}")
+                    Text(rule.endsAtMs?.let { "Returns to ${rule.revertTo.label} at ${ScheduledAiCallScheduler.formatScheduleTimeIst(it)}" }
+                        ?: "Until turned off")
+                }
+            },
+            confirmButton = { TextButton(onClick = { modeForReview = null; showSchedulesSheet = true }) { Text("Keep") } },
+            dismissButton = { TextButton(onClick = {
+                onCancelScheduledMode?.invoke(rule.id)
+                    ?: com.callpilot.phone.ai.ModeScheduleManager.cancelScheduledMode(context, rule.id)
+                modeForReview = null
+                showSchedulesSheet = true
+            }) { Text("Cancel schedule", color = MaterialTheme.colorScheme.error) } },
+        )
+    }
 
     if (showMemorySheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showMemorySheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Persistent Memory (${memories.size})",
-                            style = RelayTextTokens.titleLg,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (encryptedWithKeystore) {
-                                "AES-256 Encrypted • Caller-verified privacy"
-                            } else {
-                                "Caller-verified privacy vault"
-                            },
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            showMemorySheet = false
-                            showAddMemorySheet = true
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = "+ Add rule",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-
-                if (memories.isEmpty()) {
-                    Text(
-                        text = "Contact-specific rules (\"If Ayush calls in evening...\") stay isolated to verified saved contacts and never leak to strangers.",
-                        style = RelayTextTokens.bodySm,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        var query by remember { mutableStateOf("") }
+        val openEditor: (MemoryScope) -> Unit = { initial ->
+            memoryScope = initial
+            showMemorySheet = false
+            showAddMemorySheet = true
+        }
+        val matching = memories.filter {
+            it.instruction.contains(query, true) || it.targetContactName.orEmpty().contains(query, true)
+        }
+        PilotSheet("Memory", { showMemorySheet = false }) {
+            RelaySearchBar(query, { query = it }, placeholder = "Search memory")
+            listOf("Personal notes" to MemoryScope.OWNER_PRIVATE, "Instructions" to MemoryScope.CONTACT_SPECIFIC).forEach { (label, scopeType) ->
+                PilotHeading(label, "+ Add") { openEditor(scopeType) }
+                val rows = matching.filter { (it.scope == MemoryScope.OWNER_PRIVATE) == (scopeType == MemoryScope.OWNER_PRIVATE) }
+                PilotGroup {
+                    if (rows.isEmpty()) Text(
+                        if (query.isNotBlank()) "No matches" else if (scopeType == MemoryScope.OWNER_PRIVATE)
+                            "Only you can use these notes." else "Tell Jarvis how to handle calls.",
+                        Modifier.padding(16.dp), style = RelayTextTokens.bodyMd,
                     )
-                } else {
-                    val nowMemHeader = System.currentTimeMillis()
-                    val expiredRules = memories.filter { it.expiresAtMs != null && it.expiresAtMs <= nowMemHeader }
-                    if (expiredRules.isNotEmpty()) {
-                        Surface(
-                            onClick = {
-                                expiredRules.forEach { expired ->
-                                    AiVaultStore.deleteMemory(context, expired.id)
-                                }
-                            },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = "Clear ${expiredRules.size} expired rule${if (expiredRules.size == 1) "" else "s"}",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                    memories.forEach { rule ->
-                        val scopeBadge = when (rule.scope) {
-                            MemoryScope.CONTACT_SPECIFIC -> "Contact: ${rule.targetContactName ?: "Verified"}"
+                    rows.forEachIndexed { index, rule ->
+                        val expired = rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true
+                        val audience = when (rule.scope) {
+                            MemoryScope.OWNER_PRIVATE -> "Only you"
+                            MemoryScope.CONTACT_SPECIFIC -> rule.targetContactName ?: "Saved contact"
                             MemoryScope.GENERAL_CALLERS -> "All callers"
-                            MemoryScope.OWNER_PRIVATE -> "Private (Self only)"
                         }
-                        val nowMem = System.currentTimeMillis()
-                        val isExpired = rule.expiresAtMs != null && rule.expiresAtMs <= nowMem
-                        val expText = when {
-                            rule.expiresAtMs == null -> ""
-                            isExpired -> " • Expired"
-                            else -> " • Until ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(rule.expiresAtMs, nowMem)}"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (isExpired) 0.65f else 1f),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = "$scopeBadge • ${rule.timeWindow.shortLabel}$expText",
-                                        style = RelayTextTokens.labelSm,
-                                        color = if (isExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = rule.instruction,
-                                        style = RelayTextTokens.bodySm,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                Switch(
-                                    checked = rule.enabled,
-                                    onCheckedChange = { checked ->
-                                        AiVaultStore.toggleMemoryEnabled(context, rule.id, checked)
-                                    },
-                                )
-                                IconButton(
-                                    onClick = { AiVaultStore.deleteMemory(context, rule.id) },
-                                    modifier = Modifier.size(44.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete memory rule",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                        val expiry = rule.expiresAtMs?.let {
+                            if (expired) " · Expired" else " · Until ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(it, System.currentTimeMillis())}"
+                        }.orEmpty()
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(rule.instruction, style = RelayTextTokens.bodyLg)
+                                Text("$audience · ${rule.timeWindow.shortLabel}$expiry", style = RelayTextTokens.bodySm,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = rule.enabled, enabled = !expired,
+                                onCheckedChange = { AiVaultStore.toggleMemoryEnabled(context, rule.id, it) })
+                            IconButton(onClick = { AiVaultStore.deleteMemory(context, rule.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, "Delete ${rule.instruction}")
                             }
                         }
+                        if (index < rows.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp))
                     }
+                }
+            }
+            val expired = matching.filter { rule -> rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true }
+            if (expired.isNotEmpty()) TextButton(onClick = {
+                expired.forEach { AiVaultStore.deleteMemory(context, it.id) }
+            }) { Text("Clear ${expired.size} expired rules") }
+            PilotHeading("Names and words")
+            PilotGroup {
+                val aliases = contactAliases.filter { it.alias.contains(query, true) || it.contactName.contains(query, true) }
+                PilotRow("Nicknames", Icons.Outlined.People, aliases.size.toString(),
+                    detail = aliases.joinToString(limit = 3) { it.alias }) { showMemorySheet = false; showTrainingStudioSheet = true }
+                PilotRow("Dictionary", Icons.Outlined.MenuBook, aiSettings.dictionaryEntries.size.toString(), divider = false) {
+                    context.startActivity(Intent(context, com.callpilot.phone.activities.AiDictionaryActivity::class.java))
                 }
             }
         }
@@ -1378,7 +813,7 @@ fun AssistantScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Caller Groups (${callerGroups.size})",
+                        text = "Caller groups (${callerGroups.size})",
                         style = RelayTextTokens.titleLg,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1452,22 +887,25 @@ fun AssistantScreen(
         }
     }
 
-    if (showAskAiSheet) {
+    if (showAskAiSheet || showScheduleCallSheet) {
+        val closeRequest = { showAskAiSheet = false; showScheduleCallSheet = false }
         RelayModalBottomSheet(
-            onDismissRequest = { showAskAiSheet = false },
+            onDismissRequest = closeRequest,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AskAiToCallSheetContent(
                 recipientName = "Select or type number",
+                startScheduled = showScheduleCallSheet,
                 recipientNumber = "",
                 recipientPhoto = null,
                 allowEditingNumber = true,
                 contacts = uiState.contacts,
                 onPlaceAiCall = { targetNumber, name, objective ->
-                    showAskAiSheet = false
+                    closeRequest()
                     onPlaceAiCall(targetNumber, name, objective)
                 },
-                onDismiss = { showAskAiSheet = false },
+                onDismiss = closeRequest,
             )
         }
     }
@@ -1526,6 +964,7 @@ fun AssistantScreen(
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AddMemoryRuleSheetContent(
+                initialScope = memoryScope,
                 contacts = uiState.contacts,
                 onSave = { instruction, scopeArg, contactName, contactNumber, timeWindow, expiresAtMs ->
                     AiVaultStore.addMemory(
@@ -1550,36 +989,6 @@ fun AssistantScreen(
         }
     }
 
-    if (showScheduleCallSheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showScheduleCallSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            ManualScheduleCallSheetContent(
-                contacts = uiState.contacts,
-                onSchedule = { recipientName, phoneNumber, objective, scheduledAtMs ->
-                    val created = AiVaultStore.addScheduledCall(
-                        context = context,
-                        recipientName = recipientName,
-                        phoneNumber = phoneNumber,
-                        objective = objective,
-                        scheduledAtMs = scheduledAtMs,
-                        preset = uiState.assistantMode.takeIf { it != AssistantMode.OFF } ?: AssistantMode.BUSY,
-                    )
-                    ScheduledAiCallScheduler.schedule(context, created)
-                    AiVaultStore.appendChatMessage(
-                        context = context,
-                        isUser = false,
-                        text = "Right away, Sir. I've scheduled an AI call to ${created.recipientName} for ${ScheduledAiCallScheduler.formatScheduleTimeIst(created.scheduledAtMs)}.",
-                        actionBadges = listOf("Scheduled • ${created.recipientName} (${ScheduledAiCallScheduler.formatScheduleTimeIst(created.scheduledAtMs)})"),
-                    )
-                    showScheduleCallSheet = false
-                },
-                onDismiss = { showScheduleCallSheet = false },
-            )
-        }
-    }
-
     if (showFullJarvisChat) {
         val chatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         RelayModalBottomSheet(
@@ -1592,6 +1001,8 @@ fun AssistantScreen(
                 ownerName = aiSettings.ownerName,
                 activeMode = uiState.assistantMode,
                 messages = chatMessages,
+                onCallForMe = { showFullJarvisChat = false; showAskAiSheet = true },
+                onOpenMemory = { showFullJarvisChat = false; showMemorySheet = true },
                 inputText = commandInput,
                 isBusy = isCommandBusy,
                 isListening = isListeningForCommand,
@@ -1676,6 +1087,7 @@ fun AssistantScreen(
         ) {
             ModeScheduleSheetContent(
                 initialMode = modeScheduleSeed,
+                startWithSchedule = scheduleLater,
                 activeRevertTo = modeSchedState.activeRevertTo,
                 scheduledModes = (uiState.scheduledModes + modeSchedState.scheduledModes).distinctBy { it.id },
                 onActivateNow = { m, mins, revertTo ->
@@ -1756,6 +1168,7 @@ fun AssistantScreen(
                     showSetupWizardSheet = false
                     showAiSetupSheet = true
                 },
+                onFinish = { showSetupWizardSheet = false },
                 onFinishAndOpenChat = {
                     showSetupWizardSheet = false
                     showFullJarvisChat = true
@@ -1792,41 +1205,13 @@ fun AssistantScreen(
     }
 }
 
-@Composable
-private fun JarvisQuickPillButton(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    outlined: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = containerColor,
-        border = if (outlined) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)) else null,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (outlined) MaterialTheme.colorScheme.primary else contentColor,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                style = RelayTextTokens.labelMd,
-                color = contentColor,
-                maxLines = 1,
-            )
-        }
-    }
-}
+private data class ScheduleEntry(
+    val time: Long,
+    val title: String,
+    val icon: ImageVector,
+    val detail: String,
+    val open: () -> Unit,
+)
 
 @Composable
 fun AskAiToCallSheetContent(
@@ -1835,6 +1220,7 @@ fun AskAiToCallSheetContent(
     recipientPhoto: String?,
     allowEditingNumber: Boolean = false,
     initialPrompt: String? = null,
+    startScheduled: Boolean = false,
     contacts: List<Contact> = emptyList(),
     onPlaceAiCall: (targetNumber: String, recipientName: String?, objective: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
@@ -1851,10 +1237,7 @@ fun AskAiToCallSheetContent(
     }
     var selectedContactPhoto by remember(recipientPhoto) { mutableStateOf(recipientPhoto) }
     var promptText by remember(recipientNumber, initialPrompt) {
-        mutableStateOf(
-            initialPrompt
-                ?: "Confirm the appointment time and ask if any details are needed."
-        )
+        mutableStateOf(initialPrompt.orEmpty())
     }
     var isFocused by remember { mutableStateOf(false) }
 
@@ -1890,8 +1273,79 @@ fun AskAiToCallSheetContent(
     }
 
     val cleanTarget = targetNumberInput.trim()
-    val hasDialableNumber = cleanTarget.count { it.isDigit() } >= 3 ||
-        (cleanTarget.startsWith("*") && cleanTarget.length >= 2)
+    val hasDialableNumber = cleanTarget.count(Char::isDigit) >= 3 &&
+        cleanTarget.all { it.isDigit() || it in "+ -()." }
+    val context = LocalContext.current
+    var review by remember { mutableStateOf(false) }
+    var scheduledTime by remember(startScheduled) {
+        mutableStateOf<Long?>(if (startScheduled) (System.currentTimeMillis() / 60_000L + 15) * 60_000L else null)
+    }
+    val formatTime: (Long) -> String = { time ->
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            .format(java.util.Date(time))
+    }
+    val chooseTime: () -> Unit = {
+        val date = java.util.Calendar.getInstance()
+        date.timeInMillis = scheduledTime ?: (System.currentTimeMillis() + 30 * 60_000L)
+        val picker = android.app.DatePickerDialog(context, { _, y, m, d ->
+            android.app.TimePickerDialog(context, { _, hour, minute ->
+                date.set(y, m, d, hour, minute, 0)
+                date.set(java.util.Calendar.MILLISECOND, 0)
+                if (date.timeInMillis > System.currentTimeMillis()) {
+                    scheduledTime = date.timeInMillis
+                } else {
+                    android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, date.get(java.util.Calendar.HOUR_OF_DAY), date.get(java.util.Calendar.MINUTE),
+                android.text.format.DateFormat.is24HourFormat(context)).show()
+        }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH))
+        picker.datePicker.minDate = System.currentTimeMillis()
+        picker.show()
+    }
+
+    if (review) {
+        val at = scheduledTime
+        val scheduleAllowed = at == null || ScheduledAiCallScheduler.canScheduleExactAlarms(context)
+        AlertDialog(
+            onDismissRequest = { review = false },
+            title = { Text(if (at == null) "Review call" else "Review scheduled call") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (selectedContactName.isNotBlank() && selectedContactName != cleanTarget) {
+                        Text(selectedContactName, style = RelayTextTokens.titleLg)
+                    }
+                    Text(cleanTarget, style = RelayTextTokens.monoMd)
+                    Text(if (at == null) "Now" else formatTime(at), style = RelayTextTokens.titleMd)
+                    Text(promptText.trim())
+                    if (!scheduleAllowed) TextButton(onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) }) {
+                        Text("Allow exact alarms for on-time calls")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    review = false
+                    if (at == null) {
+                        onPlaceAiCall(cleanTarget, selectedContactName.takeIf { it.isNotBlank() }, promptText.trim())
+                    } else if (at <= System.currentTimeMillis()) {
+                        android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        val entry = AiVaultStore.addScheduledCall(context, selectedContactName.ifBlank { cleanTarget },
+                            cleanTarget, promptText.trim(), at,
+                            com.callpilot.phone.ai.ModeScheduleManager.resolveAndSyncCurrentMode(context)
+                                .takeUnless { it == AssistantMode.OFF } ?: AssistantMode.BUSY)
+                        ScheduledAiCallScheduler.schedule(context, entry)
+                        AiVaultStore.appendChatMessage(context = context, isUser = false,
+                            text = "Scheduled a call to ${entry.recipientName} for ${formatTime(at)}.",
+                            actionBadges = listOf("Scheduled"))
+                        android.widget.Toast.makeText(context, "Scheduled for ${formatTime(at)}", android.widget.Toast.LENGTH_LONG).show()
+                        onDismiss()
+                    }
+                }) { Text(if (at == null) "Place call" else "Schedule call") }
+            },
+            dismissButton = { TextButton(onClick = { review = false }) { Text("Edit") } },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -1923,7 +1377,7 @@ fun AskAiToCallSheetContent(
                 }
             }
             Text(
-                text = "Ask AI to call",
+                text = "Call for me",
                 style = RelayTextTokens.headlineMd,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -2054,7 +1508,7 @@ fun AskAiToCallSheetContent(
             // Context Input Box
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "What should your assistant handle on this call?",
+                    text = "What should Jarvis do?",
                     style = RelayTextTokens.titleMd,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -2094,7 +1548,7 @@ fun AskAiToCallSheetContent(
                 }
 
                 Text(
-                    text = "Your assistant will speak on this call and let you whisper hints or tap Take Over at any time.",
+                    text = "You can guide Jarvis privately or take over at any time.",
                     style = RelayTextTokens.bodySm,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2140,6 +1594,15 @@ fun AskAiToCallSheetContent(
             ) {
                 val canPlace = hasDialableNumber && promptText.isNotBlank()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(selected = scheduledTime == null, onClick = { scheduledTime = null },
+                            label = { Text("Now") }, modifier = Modifier.weight(1f))
+                        FilterChip(selected = scheduledTime != null, onClick = chooseTime,
+                            label = { Text("Schedule") }, modifier = Modifier.weight(1f))
+                    }
+                    scheduledTime?.let { time ->
+                        TextButton(onClick = chooseTime) { Text("${formatTime(time)} · Change", style = RelayTextTokens.titleMd) }
+                    }
                     if (!canPlace) {
                         Text(
                             text = if (!hasDialableNumber) {
@@ -2154,11 +1617,7 @@ fun AskAiToCallSheetContent(
                     Surface(
                         onClick = {
                             if (canPlace) {
-                                onPlaceAiCall(
-                                    cleanTarget,
-                                    selectedContactName.takeIf { it.isNotBlank() },
-                                    promptText.trim(),
-                                )
+                                review = true
                             }
                         },
                         enabled = canPlace,
@@ -2181,7 +1640,7 @@ fun AskAiToCallSheetContent(
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                text = if (!hasDialableNumber) "Pick contact or enter number" else "Place AI call",
+                                text = if (!hasDialableNumber) "Pick contact or enter number" else "Review call",
                                 style = RelayTextTokens.labelLg,
                                 color = if (canPlace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -2219,494 +1678,5 @@ private fun SuggestionChip(
             )
             Text(label, style = RelayTextTokens.labelMd, color = MaterialTheme.colorScheme.primary)
         }
-    }
-}
-
-@Composable
-fun LiveAiCallPreviewSheetContent(onDismiss: () -> Unit) {
-    var needsInputState by remember { mutableStateOf(false) }
-    var guideMode by remember { mutableStateOf("private") }
-    var guideText by remember { mutableStateOf("") }
-    var underDevAction by remember { mutableStateOf<String?>(null) }
-
-    val pulseAlpha by rememberInfiniteTransition(label = "live_ai_timer_dot").animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "live_ai_dot_alpha",
-    )
-
-    val dockBg = if (needsInputState) {
-        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.50f)
-    } else {
-        RelayTheme.colors.successContainer.copy(alpha = 0.45f)
-    }
-    val dockBorder = if (needsInputState) {
-        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.20f)
-    } else {
-        RelayTheme.colors.success.copy(alpha = 0.20f)
-    }
-    val controlAccent = if (needsInputState) {
-        MaterialTheme.colorScheme.tertiary
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val onControlAccent = if (needsInputState) {
-        MaterialTheme.colorScheme.onTertiary
-    } else {
-        MaterialTheme.colorScheme.onPrimary
-    }
-    val dotColor = if (needsInputState) {
-        MaterialTheme.colorScheme.tertiary
-    } else {
-        RelayTheme.colors.success
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        // Top Live Call Header (1-to-1 with live_ai_call & live_ai_call_needs_input)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin)
-                .padding(top = 4.dp, bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (needsInputState) MaterialTheme.colorScheme.tertiaryContainer else RelayTheme.colors.successContainer,
-                        )
-                        .border(
-                            1.dp,
-                            if (needsInputState) {
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f)
-                            } else {
-                                RelayTheme.colors.success.copy(alpha = 0.25f)
-                            },
-                            CircleShape,
-                        ),
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.size(60.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(2.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        RelayAvatar(
-                            photoUri = null,
-                            name = "Dr. Elena Vance",
-                            size = 56.dp,
-                            borderColor = null,
-                        )
-                    }
-                }
-            }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text("Dr. Elena Vance", style = RelayTextTokens.headlineMd, color = MaterialTheme.colorScheme.onSurface)
-                Text("(415) 890-3412 • Office", style = RelayTextTokens.monoSm, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RelayUnderDevelopmentBadge(text = "Preview")
-                Surface(
-                    onClick = {
-                        needsInputState = !needsInputState
-                        guideMode = if (needsInputState) "inform" else "private"
-                    },
-                    shape = CircleShape,
-                    color = if (needsInputState) MaterialTheme.colorScheme.tertiaryContainer else RelayTheme.colors.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (needsInputState) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                ) {
-                    Text(
-                        text = if (needsInputState) "State: Needs input" else "State: Active",
-                        style = RelayTextTokens.labelSm,
-                        color = if (needsInputState) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-        // Live Transcript Feed (3 bubbles matching live_ai_call/code.html lines 168-206)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(0.88f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "00:18",
-                    style = RelayTextTokens.monoSm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                ) {
-                    Text(
-                        text = "Hi, calling from Dr. Vance's office to confirm Thursday's 10:30 AM dental cleaning.",
-                        style = RelayTextTokens.bodyMd,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .fillMaxWidth(0.88f),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "00:45",
-                    style = RelayTextTokens.monoSm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.70f),
-                ) {
-                    Text(
-                        text = "Thanks for calling. Alex is still planning on 10:30 AM — is any paperwork needed?",
-                        style = RelayTextTokens.bodyMd,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(0.88f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "01:12",
-                    style = RelayTextTokens.monoSm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (needsInputState) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f) else RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(
-                        1.dp,
-                        if (needsInputState) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    ),
-                ) {
-                    Text(
-                        text = if (needsInputState) {
-                            "We also have a 2:15 PM slot open if that works better — would Alex prefer morning or afternoon?"
-                        } else {
-                            "Just bring an updated insurance card if anything changed this year."
-                        },
-                        style = RelayTextTokens.bodyMd,
-                        color = if (needsInputState) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-        }
-
-        // Fixed Bottom Dock with Top-Only Border (live_ai_call/code.html:211)
-        HorizontalDivider(thickness = 1.dp, color = dockBorder)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(dockBg)
-                .navigationBarsPadding()
-                .padding(horizontal = RelayDimens.pageMargin)
-                .padding(top = 16.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Mode Toggle
-                Surface(
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest.copy(alpha = 0.75f),
-                    border = BorderStroke(1.dp, dockBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val privateSelected = guideMode == "private"
-                        Surface(
-                            onClick = { guideMode = "private" },
-                            shape = CircleShape,
-                            color = if (privateSelected) controlAccent else Color.Transparent,
-                            shadowElevation = if (privateSelected) 1.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 36.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = if (privateSelected) onControlAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (needsInputState) "Send privately" else "Private guide",
-                                    style = RelayTextTokens.labelSm,
-                                    color = if (privateSelected) onControlAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        val informSelected = guideMode == "inform"
-                        Surface(
-                            onClick = { guideMode = "inform" },
-                            shape = CircleShape,
-                            color = if (informSelected) controlAccent else Color.Transparent,
-                            shadowElevation = if (informSelected) 1.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 36.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = if (needsInputState) Icons.Outlined.RecordVoiceOver else Icons.Outlined.Campaign,
-                                    contentDescription = null,
-                                    tint = if (informSelected) onControlAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (needsInputState) "Send via AI" else "Inform",
-                                    style = RelayTextTokens.labelSm,
-                                    color = if (informSelected) onControlAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Composer Pill + 36dp mic + 36dp send
-                Surface(
-                    shape = CircleShape,
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(
-                        1.dp,
-                        if (needsInputState) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f) else RelayTheme.colors.success.copy(alpha = 0.25f),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (guideText.isEmpty()) {
-                                Text(
-                                    text = if (guideMode == "inform") "Tell AI what to say to caller..." else "Steer the conversation privately...",
-                                    style = RelayTextTokens.bodyMd,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            BasicTextField(
-                                value = guideText,
-                                onValueChange = { guideText = it },
-                                singleLine = true,
-                                textStyle = RelayTextTokens.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
-                                cursorBrush = SolidColor(controlAccent),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        Surface(
-                            onClick = { underDevAction = "Voice instruct" },
-                            shape = CircleShape,
-                            color = if (needsInputState) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Mic,
-                                    contentDescription = "Instruct AI with voice",
-                                    tint = if (needsInputState) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = { underDevAction = "Guide AI" },
-                            shape = CircleShape,
-                            color = controlAccent,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowUpward,
-                                    contentDescription = "Send instruction to AI",
-                                    tint = onControlAccent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3 Quick Steer Chips
-                val quickChips = if (needsInputState) {
-                    listOf(
-                        "Keep 10:30 AM" to "Tell the office to keep Thursday at 10:30 AM.",
-                        "Ask for Friday" to "Ask if they have anything available on Friday.",
-                        "Call back later" to "Ask if Alex can call back shortly to confirm.",
-                    )
-                } else {
-                    listOf(
-                        "Ask duration" to "Ask how long the appointment will take.",
-                        "Wrap up politely" to "Wrap up politely and thank them.",
-                        "Hold a moment" to "Ask them to hold for a moment.",
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    quickChips.forEach { (chipLabel, draft) ->
-                        Surface(
-                            onClick = { guideText = draft },
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLowest,
-                            border = BorderStroke(
-                                1.dp,
-                                if (needsInputState) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f) else RelayTheme.colors.success.copy(alpha = 0.25f),
-                            ),
-                        ) {
-                            Text(
-                                text = chipLabel,
-                                style = RelayTextTokens.labelSm,
-                                color = controlAccent,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Centered Timer Below Suggestions (No Capsule, No Label — live_ai_call/code.html lines 253-257)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .drawBehind {
-                            drawCircle(color = dotColor, alpha = pulseAlpha)
-                        },
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("01:42", style = RelayTextTokens.monoMd, color = MaterialTheme.colorScheme.onSurface)
-            }
-
-            // 3-Button Action Row: Listen in, Take over, End call (live_ai_call/code.html lines 260-277)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                listOf(
-                    Triple("Listen in", Icons.Outlined.Hearing, MaterialTheme.colorScheme.secondaryContainer),
-                    Triple("Take over", Icons.Outlined.PhoneInTalk, MaterialTheme.colorScheme.primary),
-                    Triple("End call", Icons.Outlined.CallEnd, MaterialTheme.colorScheme.error),
-                ).forEach { (label, icon, bg) ->
-                    val fg = when (bg) {
-                        MaterialTheme.colorScheme.primary -> MaterialTheme.colorScheme.onPrimary
-                        MaterialTheme.colorScheme.error -> MaterialTheme.colorScheme.onError
-                        else -> MaterialTheme.colorScheme.onSecondaryContainer
-                    }
-                    Surface(
-                        onClick = { underDevAction = label },
-                        shape = CircleShape,
-                        color = bg,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = label,
-                                style = RelayTextTokens.labelMd,
-                                color = fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    underDevAction?.let { action ->
-        RelayUnderDevelopmentDialog(
-            featureName = "Live AI Call • $action",
-            description = "Live AI voice interception and steering will activate in Phase 2 (Shizuku audio bridge).",
-            onDismiss = {
-                underDevAction = null
-            },
-        )
     }
 }

@@ -161,7 +161,8 @@ class JarvisChatAndTrainingUiTest {
         assertEquals("EXECUTE_CONFIRMED_ACTION", lastAction?.actionType)
         assertEquals(101L, lastAction?.targetId)
 
-        composeRule.onAllNodesWithText("Train (3)").onFirst().performClick()
+        composeRule.onNodeWithContentDescription("Chat options").performClick()
+        composeRule.onNodeWithText("Teach Jarvis").performClick()
         composeRule.waitForIdle()
         assertTrue(trainOpened)
 
@@ -329,7 +330,7 @@ class JarvisChatAndTrainingUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Mode Timer & Schedule").assertIsDisplayed()
+        composeRule.onNodeWithText("Mode duration").assertIsDisplayed()
         composeRule.onNodeWithText("4 hours").performClick()
         composeRule.onNodeWithText("Busy mode").performClick()
         composeRule.onNodeWithText("Set Exam for 4 hours").performClick()
@@ -368,6 +369,7 @@ class JarvisChatAndTrainingUiTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithContentDescription("Chat options").performClick()
         composeRule.onNodeWithText("New chat").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Start a new chat?").assertIsDisplayed()
@@ -375,6 +377,7 @@ class JarvisChatAndTrainingUiTest {
         composeRule.waitForIdle()
         assertEquals(0, clearedCount)
 
+        composeRule.onNodeWithContentDescription("Chat options").performClick()
         composeRule.onNodeWithText("New chat").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Clear chat").performClick()

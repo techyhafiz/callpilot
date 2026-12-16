@@ -1,5 +1,7 @@
 package com.callpilot.phone.ui.ai
 
+import com.callpilot.phone.ui.components.callPilotBackground
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +85,11 @@ fun AiDictionaryContent(
     var selectedContactNames by remember { mutableStateOf(setOf<String>()) }
     var showClearDialog by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = showContactPicker) {
+        selectedContactNames = emptySet()
+        showContactPicker = false
+    }
+
     val existingLower = remember(entries) {
         entries.map { it.word.lowercase() }.toSet()
     }
@@ -90,7 +97,7 @@ fun AiDictionaryContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .callPilotBackground()
             .relayTopBarInsets()
             .navigationBarsPadding()
             .imePadding(),
@@ -193,7 +200,7 @@ fun AiDictionaryContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Saved names and custom words help the AI and speech engine recognize exact spellings and pronunciations on calls.",
+                                text = "Help Jarvis recognise names and spell them correctly.",
                                 style = RelayTextTokens.bodySm,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -291,7 +298,7 @@ fun AiDictionaryContent(
                             value = entryQuery,
                             onValueChange = { entryQuery = it },
                             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            placeholder = { Text("Search saved words...") },
+                            placeholder = { Text("Search saved words") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -306,7 +313,7 @@ fun AiDictionaryContent(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "Your Dictionary is empty. Add custom words above or select contacts to boost caller & name recognition.",
+                                text = "No saved words yet.",
                                 style = RelayTextTokens.bodyMd,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),

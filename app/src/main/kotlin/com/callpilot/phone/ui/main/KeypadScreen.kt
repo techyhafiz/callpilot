@@ -1,5 +1,11 @@
 package com.callpilot.phone.ui.main
 
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Color
+import com.callpilot.phone.ui.components.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -149,22 +155,19 @@ fun KeypadScreen(
                     Modifier.fillMaxSize()
                 },
             )
-            .background(MaterialTheme.colorScheme.surface),
+            .callPilotBackground(),
     ) {
         if (!isSheetMode) {
-            // Sticky Header (1-to-1 shell parity with Recent)
-            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .relayTopBarInsets()
-                        .padding(horizontal = RelayDimens.pageMargin)
-                        .padding(top = 14.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RelaySettingsIconButton(onClick = onOpenSettings)
+            Row(Modifier.fillMaxWidth().relayTopBarInsets().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Keypad", Modifier.weight(1f), style = RelayTextTokens.displayLgMobile)
+                TextButton(onClick = {
+                    context.startActivity(android.content.Intent(context, com.callpilot.phone.activities.ManageSpeedDialActivity::class.java))
+                }) {
+                    Icon(Icons.Outlined.Bolt, null, Modifier.size(19.dp))
+                    Text("Speed dial")
                 }
+                RelaySettingsIconButton(onClick = onOpenSettings)
             }
         } else {
             Row(
@@ -204,7 +207,8 @@ fun KeypadScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            val isCompactHeight = maxHeight < 500.dp
+            val isCompactHeight = maxHeight < 520.dp
+            val keyHeight = if (maxHeight >= 640.dp) 67.dp else 60.dp
             val containerModifier = if (isCompactHeight) {
                 Modifier
                     .fillMaxWidth()
@@ -426,7 +430,6 @@ fun KeypadScreen(
             }
 
             // 3x4 Numeric Keypad with constant keyHeight and keyGap so keys never move
-            val keyHeight = 58.dp
             val keyGap = 10.dp
 
             Column(
@@ -543,7 +546,7 @@ fun KeypadScreen(
                         )
                         Spacer(Modifier.size(6.dp))
                         Text(
-                            text = "Ask AI",
+                            text = "Call for me",
                             style = RelayTextTokens.labelMd,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 1,

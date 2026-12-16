@@ -1,5 +1,25 @@
 package com.callpilot.phone.activities
 
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.callpilot.phone.ui.components.PilotGroup
+import com.callpilot.phone.ui.theme.RelayTheme
+import com.callpilot.phone.ui.theme.RelayTextTokens
+import com.callpilot.phone.ui.settings.SettingsListPage
+import androidx.lifecycle.Lifecycle
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -8,7 +28,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -21,34 +40,18 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.text.format.DateFormat
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.PopupMenu
-import android.widget.SeekBar
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.RecyclerView
 import com.callpilot.phone.BuildConfig
 import com.callpilot.phone.R
-import com.callpilot.phone.databinding.ActivityRecordingsBinding
-import com.callpilot.phone.databinding.ItemRecordingBinding
 import com.callpilot.phone.recorder.CallRecordingManager
 import com.callpilot.phone.recorder.RecordingPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fossify.commons.dialogs.ConfirmationDialog
-import org.fossify.commons.extensions.applyColorFilter
-import org.fossify.commons.extensions.beVisibleIf
-import org.fossify.commons.extensions.getContrastColor
-import org.fossify.commons.extensions.getProperPrimaryColor
-import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.extensions.updateTextColors
-import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.NavigationIcon
 import java.io.File
 import java.util.Locale
 
@@ -57,7 +60,6 @@ import java.util.Locale
  * with contact name / number, date, time and duration, and plays them with an inline player.
  */
 class RecordingsActivity : SimpleActivity() {
-    private val binding by viewBinding(ActivityRecordingsBinding::inflate)
 
     private data class RecordingItem(
         val file: File,
@@ -66,13 +68,15 @@ class RecordingsActivity : SimpleActivity() {
         val durationMs: Long,
     )
 
-    private val items = mutableListOf<RecordingItem>()
-    private val adapter = RecordingsAdapter()
+    private var recordings by mutableStateOf<List<RecordingItem>?>(null)
+    private var loadVersion = 0
+    private var positionMs by mutableIntStateOf(0)
+    private var lengthMs by mutableIntStateOf(0)
+    private var playing by mutableStateOf(false)
 
     private var player: MediaPlayer? = null
-    private var playingFile: File? = null
+    private var playingFile by mutableStateOf<File?>(null)
     private var isPlayerPrepared = false
-    private var isUserSeeking = false
     private var focusRequest: AudioFocusRequest? = null
     private var isNoisyReceiverRegistered = false
     private val noisyReceiver = object : BroadcastReceiver() {
@@ -90,24 +94,90 @@ class RecordingsActivity : SimpleActivity() {
     private val progressHandler = Handler(Looper.getMainLooper())
     private val progressTask = object : Runnable {
         override fun run() {
-            notifyPlayingItem(PAYLOAD_PROGRESS)
-            if (player?.isPlaying == true) progressHandler.postDelayed(this, 250L)
+            updateProgress()
+            if (playing) progressHandler.postDelayed(this, 250L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(binding.root)
-        setupEdgeToEdge(padBottomSystem = listOf(binding.recordingsList))
-        setupMaterialScrollListener(binding.recordingsList, binding.recordingsAppbar)
-        binding.recordingsList.adapter = adapter
+        enableEdgeToEdge()
+        setContent {
+            RelayTheme {
+                SettingsListPage(getString(R.string.call_recordings), back = { finish() }) {
+                    val list = recordings
+                    if (list == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    else if (list.isEmpty()) item {
+                        PilotGroup {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(getString(R.string.no_call_recordings), style = RelayTextTokens.titleLg)
+                                Text(getString(R.string.no_call_recordings_subtitle), style = RelayTextTokens.bodyMd)
+                            }
+                        }
+                    } else items(list, key = { it.file.absolutePath }) { recording -> RecordingRow(recording) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun RecordingRow(item: RecordingItem) {
+        val active = item.file == playingFile
+        val audible = active && playing
+        var menu by remember(item.file) { mutableStateOf(false) }
+        val action = getString(if (audible) R.string.call_recording_pause else R.string.call_recording_play)
+        PilotGroup {
+            Row(Modifier.fillMaxWidth().clickable(onClickLabel = action) { togglePlayback(item) }
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(if (audible) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, action,
+                    Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, style = RelayTextTokens.titleMd, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.subtitle, style = RelayTextTokens.bodyMd)
+                }
+                Text(formatDuration(item.durationMs), style = RelayTextTokens.monoSm)
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Outlined.MoreVert, "Options for ${item.title}")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(getString(R.string.call_recording_share)) },
+                            onClick = { menu = false; share(item.file) })
+                        DropdownMenuItem(text = { Text(getString(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                            onClick = { menu = false; confirmDelete(item) })
+                    }
+                }
+            }
+            if (active) PlayerPosition(item)
+        }
+    }
+
+    @Composable
+    private fun PlayerPosition(item: RecordingItem) {
+        var dragged by remember(item.file) { mutableStateOf<Float?>(null) }
+        val maximum = lengthMs.coerceAtLeast(1).toFloat()
+        val position = (dragged ?: positionMs.toFloat()).coerceIn(0f, maximum)
+        val seekLabel = getString(R.string.call_recording_seek)
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Slider(
+                value = position, onValueChange = { dragged = it }, valueRange = 0f..maximum, enabled = lengthMs > 0,
+                onValueChangeFinished = {
+                    val target = dragged?.toInt()
+                    if (playingFile == item.file && isPlayerPrepared && target != null) {
+                        player?.seekTo(target)
+                        positionMs = target
+                    }
+                    dragged = null
+                },
+                modifier = Modifier.semantics { contentDescription = seekLabel },
+            )
+            Text("${formatDuration(position.toLong())} / ${formatDuration(lengthMs.toLong())}", style = RelayTextTokens.monoSm)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        setupTopAppBar(binding.recordingsAppbar, NavigationIcon.Arrow)
-        updateTextColors(binding.recordingsHolder)
-        binding.recordingsEmptyIcon.applyColorFilter(getProperTextColor())
         loadRecordings()
     }
 
@@ -122,6 +192,7 @@ class RecordingsActivity : SimpleActivity() {
     }
 
     private fun loadRecordings() {
+        val version = ++loadVersion
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 // A file still being written is incomplete; it appears once the recorder has finalized it.
@@ -132,12 +203,9 @@ class RecordingsActivity : SimpleActivity() {
                     .map { file -> toItem(file, nameCache) }
                     .sortedByDescending { RecordingPaths.getStartTime(it.file) }
             }
-            items.clear()
-            items.addAll(loaded)
-            if (playingFile != null && items.none { it.file == playingFile }) releasePlayer()
-            adapter.notifyDataSetChanged()
-            binding.recordingsEmpty.beVisibleIf(items.isEmpty())
-            binding.recordingsList.beVisibleIf(items.isNotEmpty())
+            if (version != loadVersion) return@launch
+            recordings = loaded
+            if (playingFile != null && loaded.none { it.file == playingFile }) releasePlayer()
         }
     }
 
@@ -209,7 +277,8 @@ class RecordingsActivity : SimpleActivity() {
             newPlayer.setOnPreparedListener { mp ->
                 if (player !== mp) return@setOnPreparedListener
                 isPlayerPrepared = true
-                resumePlayback()
+                updateProgress()
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) resumePlayback()
             }
             newPlayer.setOnErrorListener { mp, _, _ ->
                 if (player === mp) {
@@ -223,12 +292,12 @@ class RecordingsActivity : SimpleActivity() {
                 abandonAudioFocus()
                 unregisterNoisyReceiver()
                 progressHandler.removeCallbacks(progressTask)
-                notifyPlayingItem(null)
+                updateProgress()
             }
             isPlayerPrepared = false
             player = newPlayer
             playingFile = item.file
-            notifyPlayingItem(null)
+            updateProgress()
             newPlayer.prepareAsync()
         } catch (_: Exception) {
             newPlayer.release()
@@ -296,50 +365,36 @@ class RecordingsActivity : SimpleActivity() {
         player?.start()
         progressHandler.removeCallbacks(progressTask)
         progressHandler.post(progressTask)
-        notifyPlayingItem(null)
+        updateProgress()
     }
 
     private fun pausePlayback() {
-        if (player?.isPlaying == true) player?.pause()
+        if (isPlayerPrepared && player?.isPlaying == true) player?.pause()
         abandonAudioFocus()
         unregisterNoisyReceiver()
         progressHandler.removeCallbacks(progressTask)
-        notifyPlayingItem(null)
+        updateProgress()
     }
 
     private fun releasePlayer() {
         progressHandler.removeCallbacks(progressTask)
         abandonAudioFocus()
         unregisterNoisyReceiver()
-        val previous = playingFile
         isPlayerPrepared = false
         runCatching { player?.release() }
         player = null
         playingFile = null
-        previous?.let { file -> items.indexOfFirst { it.file == file }.takeIf { it >= 0 }?.let { adapter.notifyItemChanged(it) } }
+        playing = false
+        positionMs = 0
+        lengthMs = 0
     }
 
-    private fun notifyPlayingItem(payload: Any?) {
-        val file = playingFile ?: return
-        val index = items.indexOfFirst { it.file == file }
-        if (index >= 0) adapter.notifyItemChanged(index, payload)
-    }
-
-    // -- Actions ---------------------------------------------------------------------------------
-
-    private fun showOptions(anchor: View, item: RecordingItem) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_SHARE, 0, R.string.call_recording_share)
-            menu.add(0, MENU_DELETE, 1, R.string.delete)
-            setOnMenuItemClickListener { menuItem ->
-                when (menuItem.itemId) {
-                    MENU_SHARE -> share(item.file)
-                    MENU_DELETE -> confirmDelete(item)
-                }
-                true
-            }
-            show()
-        }
+    private fun updateProgress() {
+        val current = player ?: return
+        if (!isPlayerPrepared) return
+        playing = current.isPlaying
+        positionMs = current.currentPosition.coerceAtLeast(0)
+        lengthMs = current.duration.coerceAtLeast(0)
     }
 
     private fun share(file: File) {
@@ -366,18 +421,14 @@ class RecordingsActivity : SimpleActivity() {
         ConfirmationDialog(this, message = getString(R.string.call_recording_delete_confirmation)) {
             if (playingFile == item.file) releasePlayer()
             lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
-                    item.file.delete()
-                    RecordingPaths.removeMetadata(applicationContext, item.file.name)
+                val removed = withContext(Dispatchers.IO) {
+                    val deleted = item.file.delete() || !item.file.exists()
+                    if (deleted) RecordingPaths.removeMetadata(applicationContext, item.file.name)
+                    deleted
                 }
                 if (isDestroyed || isFinishing) return@launch
-                val index = items.indexOf(item)
-                if (index >= 0) {
-                    items.removeAt(index)
-                    adapter.notifyItemRemoved(index)
-                }
-                binding.recordingsEmpty.beVisibleIf(items.isEmpty())
-                binding.recordingsList.beVisibleIf(items.isNotEmpty())
+                if (!removed) toast("Couldn’t delete recording")
+                loadRecordings()
             }
         }
     }
@@ -393,83 +444,5 @@ class RecordingsActivity : SimpleActivity() {
         } else {
             String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
         }
-    }
-
-    // -- Adapter ---------------------------------------------------------------------------------
-
-    private inner class RecordingsAdapter : RecyclerView.Adapter<RecordingsAdapter.ViewHolder>() {
-        inner class ViewHolder(val binding: ItemRecordingBinding) : RecyclerView.ViewHolder(binding.root)
-
-        override fun getItemCount() = items.size
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val itemBinding = ItemRecordingBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            val textColor = getProperTextColor()
-            val accent = getProperPrimaryColor()
-            itemBinding.apply {
-                recordingTitle.setTextColor(textColor)
-                recordingSubtitle.setTextColor(textColor)
-                recordingDuration.setTextColor(textColor)
-                recordingPosition.setTextColor(textColor)
-                recordingMore.applyColorFilter(textColor)
-                recordingPlayPause.background.mutate().applyColorFilter(accent)
-                recordingPlayPause.applyColorFilter(accent.getContrastColor())
-                recordingSeekbar.progressTintList = ColorStateList.valueOf(accent)
-                recordingSeekbar.thumbTintList = ColorStateList.valueOf(accent)
-            }
-            return ViewHolder(itemBinding)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
-            if (payloads.contains(PAYLOAD_PROGRESS)) bindProgress(holder, items[position]) else onBindViewHolder(holder, position)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val item = items[position]
-            val isActive = item.file == playingFile
-            val isPlaying = isActive && player?.isPlaying == true
-            holder.binding.apply {
-                recordingTitle.text = item.title
-                recordingSubtitle.text = item.subtitle
-                recordingDuration.text = formatDuration(item.durationMs)
-                recordingPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause_vector else R.drawable.ic_play_vector)
-                recordingPlayPause.contentDescription = getString(if (isPlaying) R.string.call_recording_pause else R.string.call_recording_play)
-                recordingPlayPause.setOnClickListener { togglePlayback(item) }
-                recordingHolder.setOnClickListener { togglePlayback(item) }
-                recordingMore.setOnClickListener { showOptions(it, item) }
-                recordingPlayer.beVisibleIf(isActive)
-                recordingSeekbar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                        if (fromUser) recordingPosition.text = "${formatDuration(progress.toLong())} / ${formatDuration(seekBar.max.toLong())}"
-                    }
-
-                    override fun onStartTrackingTouch(seekBar: SeekBar) {
-                        isUserSeeking = true
-                    }
-
-                    override fun onStopTrackingTouch(seekBar: SeekBar) {
-                        isUserSeeking = false
-                        if (playingFile == item.file) player?.seekTo(seekBar.progress)
-                    }
-                })
-            }
-            bindProgress(holder, item)
-        }
-
-        private fun bindProgress(holder: ViewHolder, item: RecordingItem) {
-            val activePlayer = player ?: return
-            if (item.file != playingFile || isUserSeeking) return
-            val duration = runCatching { activePlayer.duration }.getOrDefault(0).coerceAtLeast(0)
-            val position = runCatching { activePlayer.currentPosition }.getOrDefault(0).coerceAtLeast(0)
-            holder.binding.recordingSeekbar.max = duration
-            holder.binding.recordingSeekbar.progress = position
-            holder.binding.recordingPosition.text = "${formatDuration(position.toLong())} / ${formatDuration(duration.toLong())}"
-        }
-    }
-
-    companion object {
-        private const val PAYLOAD_PROGRESS = "progress"
-        private const val MENU_SHARE = 1
-        private const val MENU_DELETE = 2
     }
 }
