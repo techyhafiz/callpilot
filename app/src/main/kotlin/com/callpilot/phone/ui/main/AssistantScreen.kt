@@ -1353,10 +1353,7 @@ fun AskAiToCallSheetContent(
     }
     var selectedContactPhoto by remember(recipientPhoto) { mutableStateOf(recipientPhoto) }
     var promptText by remember(recipientNumber, initialPrompt) {
-        mutableStateOf(
-            initialPrompt
-                ?: "Confirm the appointment time and ask if any details are needed."
-        )
+        mutableStateOf(initialPrompt.orEmpty())
     }
     var isFocused by remember { mutableStateOf(false) }
 
@@ -1392,8 +1389,74 @@ fun AskAiToCallSheetContent(
     }
 
     val cleanTarget = targetNumberInput.trim()
-    val hasDialableNumber = cleanTarget.count { it.isDigit() } >= 3 ||
-        (cleanTarget.startsWith("*") && cleanTarget.length >= 2)
+    val hasDialableNumber = cleanTarget.count(Char::isDigit) >= 3 &&
+        cleanTarget.all { it.isDigit() || it in "+ -()." }
+    val context = LocalContext.current
+    var review by remember { mutableStateOf(false) }
+    var scheduledTime by remember { mutableStateOf<Long?>(null) }
+    val formatTime: (Long) -> String = { time ->
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            .format(java.util.Date(time))
+    }
+    val chooseTime: () -> Unit = {
+        val date = java.util.Calendar.getInstance()
+        date.timeInMillis = scheduledTime ?: (System.currentTimeMillis() + 30 * 60_000L)
+        val picker = android.app.DatePickerDialog(context, { _, y, m, d ->
+            android.app.TimePickerDialog(context, { _, hour, minute ->
+                date.set(y, m, d, hour, minute, 0)
+                date.set(java.util.Calendar.MILLISECOND, 0)
+                if (date.timeInMillis > System.currentTimeMillis()) {
+                    scheduledTime = date.timeInMillis
+                } else {
+                    android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, date.get(java.util.Calendar.HOUR_OF_DAY), date.get(java.util.Calendar.MINUTE),
+                android.text.format.DateFormat.is24HourFormat(context)).show()
+        }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH))
+        picker.datePicker.minDate = System.currentTimeMillis()
+        picker.show()
+    }
+
+    if (review) {
+        val at = scheduledTime
+        val scheduleAllowed = at == null || ScheduledAiCallScheduler.canScheduleExactAlarms(context)
+        AlertDialog(
+            onDismissRequest = { review = false },
+            title = { Text(if (at == null) "Review call" else "Review scheduled call") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (selectedContactName.isNotBlank() && selectedContactName != cleanTarget) {
+                        Text(selectedContactName, style = RelayTextTokens.titleLg)
+                    }
+                    Text(cleanTarget, style = RelayTextTokens.monoMd)
+                    Text(if (at == null) "Now" else formatTime(at), style = RelayTextTokens.titleMd)
+                    Text(promptText.trim())
+                    if (!scheduleAllowed) TextButton(onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) }) {
+                        Text("Allow exact alarms for on-time calls")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    review = false
+                    if (at == null) {
+                        onPlaceAiCall(cleanTarget, selectedContactName.takeIf { it.isNotBlank() }, promptText.trim())
+                    } else if (at <= System.currentTimeMillis()) {
+                        android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        val entry = AiVaultStore.addScheduledCall(context, selectedContactName.ifBlank { cleanTarget },
+                            cleanTarget, promptText.trim(), at,
+                            com.callpilot.phone.ai.ModeScheduleManager.resolveAndSyncCurrentMode(context)
+                                .takeUnless { it == AssistantMode.OFF } ?: AssistantMode.BUSY)
+                        ScheduledAiCallScheduler.schedule(context, entry)
+                        android.widget.Toast.makeText(context, "Scheduled for ${formatTime(at)}", android.widget.Toast.LENGTH_LONG).show()
+                        onDismiss()
+                    }
+                }) { Text(if (at == null) "Place call" else "Schedule call") }
+            },
+            dismissButton = { TextButton(onClick = { review = false }) { Text("Edit") } },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -1642,6 +1705,13 @@ fun AskAiToCallSheetContent(
             ) {
                 val canPlace = hasDialableNumber && promptText.isNotBlank()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(selected = scheduledTime == null, onClick = { scheduledTime = null },
+                            label = { Text("Now") }, modifier = Modifier.weight(1f))
+                        FilterChip(selected = scheduledTime != null, onClick = chooseTime,
+                            label = { Text("Schedule") }, modifier = Modifier.weight(1f))
+                    }
+                    scheduledTime?.let { time -> Text(formatTime(time), style = RelayTextTokens.titleMd) }
                     if (!canPlace) {
                         Text(
                             text = if (!hasDialableNumber) {
@@ -1656,11 +1726,7 @@ fun AskAiToCallSheetContent(
                     Surface(
                         onClick = {
                             if (canPlace) {
-                                onPlaceAiCall(
-                                    cleanTarget,
-                                    selectedContactName.takeIf { it.isNotBlank() },
-                                    promptText.trim(),
-                                )
+                                review = true
                             }
                         },
                         enabled = canPlace,
@@ -1683,7 +1749,7 @@ fun AskAiToCallSheetContent(
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                text = if (!hasDialableNumber) "Pick contact or enter number" else "Place AI call",
+                                text = if (!hasDialableNumber) "Pick contact or enter number" else "Review call",
                                 style = RelayTextTokens.labelLg,
                                 color = if (canPlace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )

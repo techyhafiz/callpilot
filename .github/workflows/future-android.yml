@@ -44,3 +44,15 @@ jobs:
         run: bash gradlew :app:assembleCoreDebug --console=plain
       - name: Run Core tests
         run: bash gradlew -ProbolectricRepository=https://maven-central.storage-download.googleapis.com/maven2 :app:testCoreDebugUnitTest --console=plain
+      - name: Report failed test assertions
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          for report in Path('app/build/test-results/testCoreDebugUnitTest').glob('TEST-*.xml'):
+              for case in ET.parse(report).iter('testcase'):
+                  for failure in case.findall('failure'):
+                      print(case.get('name'), failure.get('message', '')[:1400])
+          PY

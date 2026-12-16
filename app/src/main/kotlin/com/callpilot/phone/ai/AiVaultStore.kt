@@ -1969,6 +1969,22 @@ object AiVaultStore {
         com.callpilot.phone.widgets.CallPilotWidgetUpdater.refreshAll(context)
     }
 
+    fun appendCallNote(context: Context, id: Long, note: String): Boolean {
+        val clean = note.trim()
+        if (clean.isEmpty()) return false
+        ensureLoaded(context)
+        synchronized(lock) {
+            val current = _callRecords.value
+            if (current.none { it.id == id }) return false
+            val next = current.map { record ->
+                if (record.id == id) record.copy(savedNotesSummary = record.savedNotesSummary + clean) else record
+            }
+            persistCallRecords(prefs(context), next)
+            _callRecords.value = next
+        }
+        return true
+    }
+
     fun dismissCallAttention(context: Context, id: Long) {
         ensureLoaded(context)
         synchronized(lock) {

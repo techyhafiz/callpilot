@@ -145,7 +145,7 @@ fun AiHandlingCallView(
     selfCallMissingPermissionsCount: Int = 0,
     callerGroups: List<AiCallerGroup> = emptyList(),
     assistantName: String = "Jarvis",
-    voiceDisplayName: String = "Charon (In-Call Default)",
+    voiceDisplayName: String = "Calm",
     onSendSelfCallChat: (String) -> Unit = {},
     onRequestAllPermissions: () -> Unit = {},
     onOpenTraining: () -> Unit = {},

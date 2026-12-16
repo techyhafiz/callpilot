@@ -1,5 +1,15 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.outlined.*
+import com.callpilot.phone.ai.AiVaultStore
+import com.callpilot.phone.ai.TranscriptSpeaker
+import com.callpilot.phone.ui.components.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -85,258 +95,137 @@ fun AiCallDetailSheetContent(
         }.format(Date(record.startedAtMs))
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = RelayDimens.pageMargin)
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLow,
-                modifier = Modifier.size(38.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            RelayAvatar(photoUri = null, name = record.callerName, size = 40.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = record.callerName,
-                    style = RelayTextTokens.titleLg,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = buildString {
-                        val dirLabel = when (record.direction) {
-                            "self" -> "Self Call (AI)"
-                            "outgoing", "outbound" -> "AI Outbound"
-                            else -> "AI Screened"
+    val context = LocalContext.current
+    var transcript by remember(record.id) { mutableStateOf(false) }
+    var newNote by remember(record.id) { mutableStateOf(false) }
+    var delete by remember(record.id) { mutableStateOf(false) }
+    val store by AiVaultStore.callRecords.collectAsState()
+    val notes = store.firstOrNull { it.id == record.id }?.savedNotesSummary ?: record.savedNotesSummary
+    val caller = record.callerName.ifBlank { record.phoneNumber }
+    val title = when (record.direction) {
+        "self" -> "Talk with Jarvis"
+        "outgoing", "outbound" -> "Jarvis called"
+        else -> "Jarvis answered"
+    }
+    val canCall = record.phoneNumber.isNotBlank() && record.direction != "self"
+    val back = { if (transcript) transcript = false else onDismiss() }
+    BackHandler(enabled = transcript) { transcript = false }
+    Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).callPilotBackground().navigationBarsPadding()
+        .padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text(if (transcript) "Transcript" else "Call details", Modifier.weight(1f), style = RelayTextTokens.headlineMd)
+            if (transcript) {
+                IconButton(enabled = record.transcript.isNotEmpty(), onClick = {
+                    val content = record.transcript.joinToString("\n") { item ->
+                        val speaker = when (item.speaker) {
+                            TranscriptSpeaker.CALLER -> caller
+                            TranscriptSpeaker.AI -> "Jarvis"
+                            TranscriptSpeaker.WHISPER -> "You (private)"
+                            TranscriptSpeaker.SYSTEM -> "Call status"
                         }
-                        append(dirLabel)
-                        append(" • ")
-                        append(record.modeLabel)
-                        if (record.durationSec > 0) append(" • ${record.durationSec}s")
-                        append(" • $timeText")
-                    },
-                    style = RelayTextTokens.bodySm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Delete call record",
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-
-        // AI Summary Card
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "AI Summary",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        "$speaker: ${item.text}"
                     }
-                    if (record.callbackRequested) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PhoneCallback,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = "Callback",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            }
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    val clip = android.content.ClipData.newPlainText("Call transcript", content)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        clip.description.extras = android.os.PersistableBundle().apply {
+                            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
                         }
                     }
-                }
-                Text(
-                    text = record.shortSummary.ifBlank { "AI handled call recorded." },
-                    style = RelayTextTokens.bodyLg,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                if ((record.needsAttention || record.callbackRequested) && !record.attentionDismissed) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = record.attentionReason ?: "Needs your attention",
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            onClick = onDismissAttention,
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLowest,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CheckCircleOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "Mark done",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (record.savedNotesSummary.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "Saved Caller Notes",
-                        style = RelayTextTokens.labelMd,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                    record.savedNotesSummary.forEach { note ->
-                        Text(
-                            text = "• $note",
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                }
-            }
-        }
-
-        Text(
-            text = "Call Transcript (${record.transcript.size})",
-            style = RelayTextTokens.titleMd,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 120.dp, max = 320.dp)
-                .background(RelayTheme.colors.surfaceContainerLow, RoundedCornerShape(16.dp))
-                .padding(10.dp),
-        ) {
-            if (record.transcript.isEmpty()) {
-                Text(
-                    text = "No spoken transcript captured for this call.",
-                    style = RelayTextTokens.bodyMd,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(8.dp),
-                )
+                    clipboard?.setPrimaryClip(clip)
+                }) { Icon(Icons.Outlined.ContentCopy, "Copy transcript including private guidance") }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(record.transcript, key = { "${it.id}_${it.speaker}" }) { entry ->
-                        TranscriptBubble(entry)
+                IconButton(onClick = { delete = true }) { Icon(Icons.Outlined.DeleteOutline, "Delete call record") }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RelayAvatar(null, caller, size = 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(caller, style = RelayTextTokens.titleLg)
+                Text("$timeText · ${record.durationSec / 60}m ${record.durationSec % 60}s · ${record.modeLabel}",
+                    style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (transcript) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(record.transcript) { entry ->
+                    val name = when (entry.speaker) {
+                        TranscriptSpeaker.CALLER -> caller
+                        TranscriptSpeaker.AI -> "Jarvis"
+                        TranscriptSpeaker.WHISPER -> "You · Private"
+                        TranscriptSpeaker.SYSTEM -> "Call status"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(name, style = RelayTextTokens.labelLg, color = MaterialTheme.colorScheme.primary)
+                        Text(entry.text, style = RelayTextTokens.bodyLg)
+                        if (entry.slotFlags.isNotEmpty()) Text("Check digits · ${entry.slotFlags.joinToString()}",
+                            style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
+        } else {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().background(Color(0xFFD8F3EF), RoundedCornerShape(22.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        JarvisOrb(30.dp)
+                        Text(title, style = RelayTextTokens.titleMd, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(record.shortSummary.ifBlank { "No summary available." }, style = RelayTextTokens.bodyLg)
+                    if ((record.callbackRequested || record.needsAttention) && !record.attentionDismissed) {
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(record.attentionReason?.takeIf { it.isNotBlank() } ?:
+                                if (record.callbackRequested) "Call back requested" else "Needs attention",
+                                Modifier.weight(1f), style = RelayTextTokens.bodyMd)
+                            TextButton(onClick = onDismissAttention) { Text("Mark done") }
+                        }
+                    }
+                }
+                PilotHeading("Saved notes", "+ Add") { newNote = true }
+                if (notes.isNotEmpty()) PilotGroup {
+                    notes.forEachIndexed { index, note ->
+                        Text(note, Modifier.fillMaxWidth().padding(16.dp), style = RelayTextTokens.bodyLg)
+                        if (index != notes.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                }
+                PilotHeading("Conversation")
+                PilotGroup {
+                    if (record.transcript.isEmpty()) Text("No transcript saved.", Modifier.padding(16.dp))
+                    else PilotRow("Transcript", Icons.Outlined.ChatBubbleOutline, "${record.transcript.size} messages",
+                        divider = false) { transcript = true }
+                }
+            }
         }
-
-        if (record.phoneNumber.isNotBlank() && record.direction != "self") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = onCallBack,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 46.dp),
-                ) {
-                    Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Call back", style = RelayTextTokens.labelLg)
-                }
-                OutlinedButton(
-                    onClick = onAskAiCall,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 46.dp),
-                ) {
-                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Ask AI", style = RelayTextTokens.labelLg)
-                }
+        if (canCall) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onCallBack, modifier = Modifier.weight(1f).heightIn(min = 50.dp)) { Text("Call back") }
+            if (!transcript) FilledTonalButton(onClick = onAskAiCall, modifier = Modifier.weight(1f).heightIn(min = 50.dp)) {
+                Text("Call for me")
             }
         }
     }
+    if (newNote) {
+        var draft by remember { mutableStateOf("") }
+        var failed by remember { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { newNote = false }, title = { Text("Add note") },
+            text = {
+                Column {
+                    OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text("Note") }, maxLines = 5)
+                    if (failed) Text("This call is no longer saved.", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(enabled = draft.isNotBlank(), onClick = {
+                failed = !AiVaultStore.appendCallNote(context, record.id, draft)
+                if (!failed) newNote = false
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { newNote = false }) { Text("Cancel") } })
+    }
+    if (delete) AlertDialog(onDismissRequest = { delete = false }, title = { Text("Delete call details?") },
+        text = { Text("This removes the saved summary, notes and transcript for this call.") },
+        confirmButton = { TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { delete = false }) { Text("Cancel") } })
 }
 
 @Composable

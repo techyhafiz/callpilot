@@ -631,7 +631,7 @@ class GeminiLiveSetupTest {
             customInstructions = "",
         )
         assertEquals("Charon", AiSettingsStore.IN_CALL_DEFAULT_VOICE)
-        assertEquals("Charon (In-Call Default)", AiSettingsStore.voiceDisplayLabel("Charon"))
+        assertEquals("Calm", AiSettingsStore.voiceDisplayLabel("Charon"))
         assertEquals("Charon", AiVaultStore.DEFAULT_JARVIS_PERSONA.voiceName)
         assertEquals("Charon", AiVaultStore.effectiveVoiceName(app))
 

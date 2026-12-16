@@ -162,6 +162,7 @@ fun RecentScreen(
     var askAiTargetForRecent by remember { mutableStateOf<RecentCall?>(null) }
     var selectedAiRecordForDetail by remember { mutableStateOf<AiCallRecord?>(null) }
     var selectedScheduleForReview by remember { mutableStateOf<ScheduledAiCall?>(null) }
+    var followUp by remember { mutableStateOf<AiCallRecord?>(null) }
     var pendingDeleteCall by remember { mutableStateOf<RecentCall?>(null) }
     var pendingBlockNumber by remember { mutableStateOf<String?>(null) }
     var bridgeOffBannerDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -812,9 +813,27 @@ fun RecentScreen(
         )
     }
 
+    followUp?.let { record ->
+        RelayModalBottomSheet(
+            onDismissRequest = { followUp = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            AskAiToCallSheetContent(
+                recipientName = record.callerName.ifBlank { record.phoneNumber },
+                recipientNumber = record.phoneNumber,
+                recipientPhoto = null,
+                initialPrompt = record.shortSummary.takeIf { it.isNotBlank() }?.let { "Follow up on: $it" },
+                onPlaceAiCall = { number, name, objective -> followUp = null; onPlaceAiCall(number, name, objective) },
+                onDismiss = { followUp = null },
+            )
+        }
+    }
+
     selectedAiRecordForDetail?.let { aiRecord ->
         RelayModalBottomSheet(
             onDismissRequest = { selectedAiRecordForDetail = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = RelayTheme.colors.surfaceContainerLowest,
         ) {
             AiCallDetailSheetContent(
@@ -831,15 +850,7 @@ fun RecentScreen(
                 },
                 onAskAiCall = {
                     selectedAiRecordForDetail = null
-                    if (aiRecord.phoneNumber.isNotBlank()) {
-                        onPlaceAiCall(
-                            aiRecord.phoneNumber,
-                            aiRecord.callerName.ifBlank { aiRecord.phoneNumber },
-                            "Follow up on: ${aiRecord.shortSummary}",
-                        )
-                    } else {
-                        onOpenAssistantTab()
-                    }
+                    followUp = aiRecord
                 },
                 onDismissAttention = {
                     AiVaultStore.dismissCallAttention(context, aiRecord.id)
@@ -1344,7 +1355,7 @@ private fun CallLogActionSheet(
             if (hasMultipleSims) {
                 SheetActionItem(Icons.Outlined.SimCard, "Call with SIM picker", onClick = onCallWithSim)
             }
-            SheetActionItem(Icons.Outlined.AutoAwesome, "Ask AI to call", tint = MaterialTheme.colorScheme.primary, onClick = onAskAi)
+            SheetActionItem(Icons.Outlined.AutoAwesome, "Call for me", tint = MaterialTheme.colorScheme.primary, onClick = onAskAi)
             SheetActionItem(Icons.Outlined.ChatBubbleOutline, "Send message", onClick = onMessage)
             SheetActionItem(Icons.Outlined.History, "Full call history", onClick = onViewHistory)
             SheetActionItem(
