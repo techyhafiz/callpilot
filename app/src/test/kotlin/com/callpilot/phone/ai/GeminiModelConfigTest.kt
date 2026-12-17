@@ -55,6 +55,42 @@ class GeminiModelConfigTest {
     }
 
     @Test
+    fun liveVoiceConfigUsesLive1PrimaryWithGemini4FailoverAndCooldownLifecycle() {
+        assertEquals(
+            listOf("models/gemini-live-1", "models/gemini-4-live"),
+            GeminiLiveVoiceClient.LIVE_MODEL_ORDER,
+        )
+
+        assertTrue(GeminiLiveVoiceClient.isQuotaOrUnavailableError(1011, "You exceeded your current quota"))
+        assertTrue(GeminiLiveVoiceClient.isQuotaOrUnavailableError(1008, "policy"))
+        assertTrue(GeminiLiveVoiceClient.isQuotaOrUnavailableError(429, "Rate limit exceeded"))
+        assertTrue(GeminiLiveVoiceClient.isQuotaOrUnavailableError(null, "RESOURCE_EXHAUSTED"))
+        assertTrue(GeminiLiveVoiceClient.isQuotaOrUnavailableError(null, "unsupported model"))
+        assertFalse(GeminiLiveVoiceClient.isQuotaOrUnavailableError(1000, "session ended"))
+        assertFalse(GeminiLiveVoiceClient.isQuotaOrUnavailableError(null, "EOF"))
+
+        val client = GeminiLiveVoiceClient()
+        assertEquals(GeminiLiveVoiceClient.PRIMARY_MODEL, client.resolveInitialModel("key-A", 1_000L))
+        assertFalse(client.recordPrimaryFailureAndFallback(1000, "session ended", 1_000L))
+        assertEquals(GeminiLiveVoiceClient.PRIMARY_MODEL, client.activeModel)
+
+        assertTrue(client.recordPrimaryFailureAndFallback(1011, "quota exceeded", 1_000L))
+        assertEquals(GeminiLiveVoiceClient.FALLBACK_MODEL, client.activeModel)
+        assertEquals(
+            GeminiLiveVoiceClient.FALLBACK_MODEL,
+            client.buildSetupFrame(resumeHandle = null).getJSONObject("setup").getString("model"),
+        )
+        assertEquals(GeminiLiveVoiceClient.FALLBACK_MODEL, client.resolveInitialModel("key-A", 2_000L))
+        assertEquals(
+            GeminiLiveVoiceClient.PRIMARY_MODEL,
+            client.resolveInitialModel("key-A", 1_000L + GeminiLiveVoiceClient.PRIMARY_QUOTA_COOLDOWN_MS),
+        )
+
+        // Switching to a different API key clears primary cooldown immediately.
+        assertTrue(client.resolveInitialModel("key-B", 2_000L) == GeminiLiveVoiceClient.PRIMARY_MODEL)
+    }
+
+    @Test
     fun ttsPreviewConfigUsesGemini4LiveAndDropsShuttingDown25PreviewTts() {
         assertEquals("models/gemini-4-live", GeminiTtsPreviewClient.LIVE_WS_MODEL)
         assertEquals(

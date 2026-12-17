@@ -50,7 +50,7 @@ class GeminiLiveSetupTest {
         val rootAuto = client.buildSetupFrame(resumeHandle = null, manualTurnControl = false)
         val setup = rootAuto.getJSONObject("setup")
 
-        assertEquals("models/gemini-4-live", setup.getString("model"))
+        assertEquals(GeminiLiveVoiceClient.PRIMARY_MODEL, setup.getString("model"))
         assertFalse(setup.has("thinkingConfig"))
         assertFalse(setup.getJSONObject("generationConfig").has("thinkingConfig"))
 

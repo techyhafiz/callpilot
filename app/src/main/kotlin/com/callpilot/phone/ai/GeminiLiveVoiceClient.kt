@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Bidirectional Gemini Live Voice Agent (`models/gemini-4-live`) over WebSockets.
+ * Bidirectional Gemini Live Voice Agent (`models/gemini-live-1` primary with automatic quota/availability
+ * failover to `models/gemini-4-live`) over `BidiGenerateContent` WebSockets.
  * - Accepts `16 kHz` mono PCM-16 caller audio via a non-blocking send queue
  * - Emits `24 kHz` mono PCM-16 AI speech audio directly to the telephony TX uplink (or speaker)
  * - Configures low-latency Gemini Live VAD (`silenceDurationMs=280`), non-blocking tool calls,
@@ -33,6 +34,26 @@ import java.util.concurrent.atomic.AtomicReference
 class GeminiLiveVoiceClient(
     private val httpClient: OkHttpClient = AiHttpClients.liveWebSocketClient,
 ) {
+    companion object {
+        const val PRIMARY_MODEL = "models/gemini-live-1"
+        const val FALLBACK_MODEL = "models/gemini-4-live"
+        val LIVE_MODEL_ORDER: List<String> = listOf(PRIMARY_MODEL, FALLBACK_MODEL)
+        internal const val PRIMARY_QUOTA_COOLDOWN_MS: Long = 15L * 60_000L
+
+        internal fun isQuotaOrUnavailableError(code: Int?, reason: String?): Boolean {
+            if (code == 1011 || code == 1008 || code == 429) return true
+            val low = reason?.lowercase().orEmpty()
+            return low.contains("quota") ||
+                low.contains("rate limit") ||
+                low.contains("resource_exhausted") ||
+                low.contains("resource exhausted") ||
+                low.contains("exceeded") ||
+                low.contains("too many requests") ||
+                low.contains("429") ||
+                low.contains("not found") ||
+                low.contains("unsupported model")
+        }
+    }
     interface Callbacks {
         fun onConnected()
         fun onAudioOut24k(pcm24k: ByteArray)
@@ -122,8 +143,50 @@ class GeminiLiveVoiceClient(
     @Volatile
     private var currentAllowOwnerAdminTools: Boolean = false
 
+    @Volatile
+    internal var activeModel: String = PRIMARY_MODEL
+        private set
+
+    @Volatile
+    private var primaryCooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var lastAttemptedApiKey: String = ""
+
+    @Volatile
+    private var lastConnectFailureCode: Int? = null
+
+    @Volatile
+    private var lastConnectFailureReason: String? = null
+
+    internal var nowMsProvider: () -> Long = { System.currentTimeMillis() }
+
     private var setupLatch: CompletableDeferred<Boolean>? = null
     private var reconnectJob: Job? = null
+
+    internal fun resolveInitialModel(apiKey: String, nowMs: Long = nowMsProvider()): String {
+        val cleanKey = apiKey.trim()
+        if (cleanKey != lastAttemptedApiKey) {
+            lastAttemptedApiKey = cleanKey
+            primaryCooldownUntilMs = 0L
+        }
+        return if (nowMs < primaryCooldownUntilMs) FALLBACK_MODEL else PRIMARY_MODEL
+    }
+
+    internal fun recordPrimaryFailureAndFallback(
+        code: Int?,
+        reason: String?,
+        nowMs: Long = nowMsProvider(),
+    ): Boolean {
+        if (activeModel != PRIMARY_MODEL || !isQuotaOrUnavailableError(code, reason)) return false
+        primaryCooldownUntilMs = nowMs + PRIMARY_QUOTA_COOLDOWN_MS
+        activeModel = FALLBACK_MODEL
+        resumptionHandle = null
+        runCatching {
+            Log.w("PhonexaLatency", "live_model_failover from=$PRIMARY_MODEL to=$FALLBACK_MODEL code=$code reason=${reason?.take(120)}")
+        }
+        return true
+    }
 
     suspend fun startSession(
         apiKey: String,
@@ -159,7 +222,15 @@ class GeminiLiveVoiceClient(
         this.contextRecapProvider = contextRecapProvider
         currentCallbacks = callbacks
 
-        val ok = openSocketInternal(resumeHandle = null)
+        val initialModel = resolveInitialModel(key)
+        activeModel = initialModel
+        var ok = openSocketInternal(resumeHandle = null, suppressErrorCallback = (initialModel == PRIMARY_MODEL))
+        if (!ok && !intentionallyClosed.get() && initialModel == PRIMARY_MODEL) {
+            recordPrimaryFailureAndFallback(lastConnectFailureCode, lastConnectFailureReason)
+            activeModel = FALLBACK_MODEL
+            resumptionHandle = null
+            ok = openSocketInternal(resumeHandle = null, suppressErrorCallback = false)
+        }
         if (ok && !initialTriggerText.isNullOrBlank()) {
             sendClientTurnText(initialTriggerText, turnComplete = true)
         }
@@ -293,8 +364,14 @@ class GeminiLiveVoiceClient(
         ws = null
     }
 
-    private suspend fun openSocketInternal(resumeHandle: String?): Boolean {
+    private suspend fun openSocketInternal(
+        resumeHandle: String?,
+        suppressErrorCallback: Boolean = false,
+    ): Boolean {
         connecting.set(true)
+        lastConnectFailureCode = null
+        lastConnectFailureReason = null
+        val sessionModel = activeModel
         val openStartNs = System.nanoTime()
         val latch = CompletableDeferred<Boolean>()
         setupLatch = latch
@@ -302,34 +379,54 @@ class GeminiLiveVoiceClient(
             "v1beta.GenerativeService.BidiGenerateContent?key=$currentApiKey"
         val request = Request.Builder().url(url).build()
 
+        ws = null
         val socket = httpClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(buildSetupFrame(resumeHandle).toString())
+                    if (ws != null && ws !== webSocket) return
+                    webSocket.send(buildSetupFrame(resumeHandle, modelName = sessionModel).toString())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (ws != null && ws !== webSocket) return
                     handleIncomingMessage(webSocket, text, latch)
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (ws != null && ws !== webSocket) return
                     handleIncomingMessage(webSocket, bytes.utf8(), latch)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    connected.set(false)
+                    if (ws != null && ws !== webSocket) return
+                    val code = response?.code
+                    val msg = t.message ?: response?.message ?: "network error"
+                    lastConnectFailureCode = code
+                    lastConnectFailureReason = msg
+                    val wasConnected = connected.getAndSet(false)
+                    val switchedToFallback = recordPrimaryFailureAndFallback(code, msg)
                     if (!latch.isCompleted) latch.complete(false)
                     if (!intentionallyClosed.get()) {
-                        currentCallbacks?.onError("Gemini Live disconnected: ${t.message ?: "network error"}")
-                        scheduleReconnect()
+                        if (wasConnected) {
+                            if (!switchedToFallback) {
+                                currentCallbacks?.onError("Gemini Live disconnected: $msg")
+                            }
+                            scheduleReconnect()
+                        } else if (!suppressErrorCallback) {
+                            currentCallbacks?.onError("Gemini Live disconnected: $msg")
+                        }
                     }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    connected.set(false)
+                    if (ws != null && ws !== webSocket) return
+                    lastConnectFailureCode = code
+                    lastConnectFailureReason = reason
+                    val wasConnected = connected.getAndSet(false)
+                    recordPrimaryFailureAndFallback(code, reason)
                     if (!latch.isCompleted) latch.complete(false)
-                    if (!intentionallyClosed.get() && code != 1000) {
+                    if (!intentionallyClosed.get() && code != 1000 && wasConnected) {
                         scheduleReconnect()
                     }
                 }
@@ -341,7 +438,7 @@ class GeminiLiveVoiceClient(
         if (ready) {
             connected.set(true)
             val setupMs = (System.nanoTime() - openStartNs) / 1_000_000L
-            runCatching { Log.i("PhonexaLatency", "live_setup_complete_ms=$setupMs") }
+            runCatching { Log.i("PhonexaLatency", "live_setup_complete_ms=$setupMs model=$sessionModel") }
             startTxSenderLoop()
             currentCallbacks?.onConnected()
             val drainedFrames = synchronized(pendingFramesLock) {
@@ -352,8 +449,11 @@ class GeminiLiveVoiceClient(
                 }
             }
             drainedFrames.forEach { enqueueRealtimeFrame(it) }
-        } else if (!intentionallyClosed.get()) {
-            currentCallbacks?.onError("Timed out initializing Gemini Live voice session")
+        } else {
+            runCatching { socket.cancel() }
+            if (!intentionallyClosed.get() && !suppressErrorCallback) {
+                currentCallbacks?.onError("Timed out initializing Gemini Live voice session")
+            }
         }
         return ready
     }
@@ -410,15 +510,25 @@ class GeminiLiveVoiceClient(
                     reconnectRecapNote = null
                 }
 
-                val ok = openSocketInternal(resumeHandle = handle)
+                val attemptModel = activeModel
+                val ok = openSocketInternal(resumeHandle = handle, suppressErrorCallback = (attemptModel == PRIMARY_MODEL))
                 if (ok) {
                     reconnectRecapNote = null
                     return@launch
                 }
-                if (handle != null && !intentionallyClosed.get() && !connected.get()) {
+                if (attemptModel == PRIMARY_MODEL && !intentionallyClosed.get() && !connected.get()) {
+                    recordPrimaryFailureAndFallback(lastConnectFailureCode, lastConnectFailureReason)
+                    activeModel = FALLBACK_MODEL
                     resumptionHandle = null
                     reconnectRecapNote = contextRecapProvider?.invoke()?.takeIf { it.isNotBlank() }
-                    if (openSocketInternal(resumeHandle = null)) {
+                    if (openSocketInternal(resumeHandle = null, suppressErrorCallback = false)) {
+                        reconnectRecapNote = null
+                        return@launch
+                    }
+                } else if (handle != null && !intentionallyClosed.get() && !connected.get()) {
+                    resumptionHandle = null
+                    reconnectRecapNote = contextRecapProvider?.invoke()?.takeIf { it.isNotBlank() }
+                    if (openSocketInternal(resumeHandle = null, suppressErrorCallback = false)) {
                         reconnectRecapNote = null
                         return@launch
                     }
@@ -438,6 +548,15 @@ class GeminiLiveVoiceClient(
 
     private fun handleIncomingMessage(webSocket: WebSocket?, raw: String, latch: CompletableDeferred<Boolean>) {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        obj.optJSONObject("error")?.let { errObj ->
+            val errCode = if (errObj.has("code")) errObj.optInt("code") else null
+            val errMsg = errObj.optString("message", errObj.toString())
+            lastConnectFailureCode = errCode
+            lastConnectFailureReason = errMsg
+            recordPrimaryFailureAndFallback(errCode, errMsg)
+            if (!latch.isCompleted) latch.complete(false)
+            return
+        }
         if (obj.has("setupComplete")) {
             if (!latch.isCompleted) latch.complete(true)
             return
@@ -635,6 +754,7 @@ class GeminiLiveVoiceClient(
         allowHandoff: Boolean = currentAllowHandoff,
         manualTurnControl: Boolean = currentManualTurnControl,
         allowOwnerAdminTools: Boolean = currentAllowOwnerAdminTools,
+        modelName: String = activeModel,
     ): JSONObject {
         val vocabArr = JSONArray()
         currentVocabulary.take(120).forEach { vocabArr.put(it) }
@@ -867,7 +987,7 @@ class GeminiLiveVoiceClient(
         }
 
         val setup = JSONObject()
-            .put("model", "models/gemini-4-live")
+            .put("model", modelName)
             .put(
                 "generationConfig",
                 JSONObject()

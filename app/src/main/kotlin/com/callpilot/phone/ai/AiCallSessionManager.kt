@@ -107,7 +107,7 @@ data class AiCallSessionState(
 /**
  * Single orchestrator linking Phonexa's Telecom calls, Shizuku full-duplex SIM audio bridge,
  * Phase 1 STT (`gemini-3.5-transcribe-live` + toggleable Groq/Indic-HI + Slot Guard),
- * Gemini Live Voice Agent (`models/gemini-4-live`), human handback ("Take Over Call"),
+ * Gemini Live Voice Agent (`models/gemini-live-1` primary, `models/gemini-4-live` auto-failover), human handback ("Take Over Call"),
  * whisper coaching, local Self Call (AI), and the in-app Mic/WAV Test Bench.
  */
 object AiCallSessionManager {

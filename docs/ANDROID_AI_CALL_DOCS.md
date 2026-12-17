@@ -41,7 +41,8 @@ Phonexa runs everything directly on the Android device (no PC bridge required) b
 │  └──────────────────────────┬────────────────────────────────────────────┘ │
 │                             ▼                                              │
 │  ┌─ 3. AI Brain & Two-Way Voice Agent ───────────────────────────────────┐ │
-│  │  • models/gemini-4-live (BidiGenerateContent, AUDIO out 24 kHz PCM)   │ │
+│  │  • models/gemini-live-1 (primary) -> models/gemini-4-live (failover)  │ │
+│  │    over BidiGenerateContent (AUDIO out 24 kHz PCM)                    │ │
 │  │  • System prompt (Profile + Mode: Busy/Driving/Sleeping/Exam/Lecture) │ │
 │  │  • Live tools: get_current_time_ist, save_caller_message,             │ │
 │  │    create_reminder, handoff_to_user, end_call                         │ │
@@ -345,13 +346,13 @@ Sources: `sherpa-onnx` official Android AAR docs + [ultra_stt_v3.py](file:///C:/
 
 ---
 
-## 7. Gemini Live Voice Agent (`models/gemini-4-live`) & Full Two-Way Call Protocol
+## 7. Gemini Live Voice Agent (`models/gemini-live-1` -> `models/gemini-4-live` Failover) & Full Two-Way Call Protocol
 
 Sources: Official Gemini Live API WebSocket docs (`gemini-api-guides/live-api/get-started-websocket.md`, `session-management.md`, `live-transcribe.md`).
 
 ### 7.1 Two-Way Voice Session Configuration
 - **Endpoint:** `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$GEMINI_API_KEY`
-- **Model:** `models/gemini-4-live`
+- **Model:** `models/gemini-live-1` primary, with automatic quota/availability failover (15-min cooldown, reset on API key change) to `models/gemini-4-live` (`MINIMAL` default) over `BidiGenerateContent`
 - **Setup Frame (`BidiGenerateContentSetup`):**
   - `generationConfig.responseModalities`: `["AUDIO"]` (outputs native **`24 kHz` mono 16-bit LE PCM** -> feeds directly into `ShellService` TX uplink `AudioTrack`!)
   - `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`: user-selectable voice (e.g., `Charon`, `Puck`, `Kore`, `Aoede`)
