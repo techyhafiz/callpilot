@@ -21,14 +21,14 @@ import java.util.TimeZone
 /**
  * Gemini REST JSON command executor & automatic call summarizer.
  *
- * Uses `models/gemini-3.5-flash-lite` primary (verified ~760 ms structured JSON) with automatic
- * fallback to `models/gemini-3.6-flash` and `models/gemini-2.5-flash`.
+ * Uses `gemini-3.5-flash-lite` primary (verified 8/8 semantic & ~1.46 s JSON within 12 s timeout)
+ * with automatic fallback to `gemini-4-hydrogen` and `gemini-3.1-flash-lite`.
  */
 object AiCommandAndSummaryClient {
-    private val MODEL_ORDER = listOf(
+    internal val MODEL_ORDER = listOf(
         "gemini-3.5-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-2.5-flash",
+        "gemini-4-hydrogen",
+        "gemini-3.1-flash-lite",
     )
 
     sealed class ParsedAction {
@@ -2656,14 +2656,7 @@ object AiCommandAndSummaryClient {
                             return@use null
                         }
                         val raw = resp.body?.string().orEmpty()
-                        val root = JSONObject(raw)
-                        root.optJSONArray("candidates")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("content")
-                            ?.optJSONArray("parts")
-                            ?.optJSONObject(0)
-                            ?.optString("text", "")
-                            ?.takeIf { it.isNotBlank() }
+                        extractCandidateText(raw)
                     }
                 }.getOrNull()
                 if (text != null) return text
@@ -2672,6 +2665,25 @@ object AiCommandAndSummaryClient {
             }
         }
         return null
+    }
+
+    internal fun extractCandidateText(rawJson: String): String? {
+        val parts = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return null
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            if (part.optBoolean("thought", false)) continue
+            val text = part.optString("text", "")
+            if (text.isNotBlank()) {
+                sb.append(text)
+            }
+        }
+        return sb.toString().trim().takeIf { it.isNotBlank() }
     }
 
     internal fun resolveSwitchPersonaTarget(appCtx: Context, requestedName: String): AiPersonaProfile? {

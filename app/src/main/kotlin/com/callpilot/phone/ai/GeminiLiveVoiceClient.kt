@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Bidirectional Gemini Live Voice Agent (`models/gemini-3.8-live`) over WebSockets.
+ * Bidirectional Gemini Live Voice Agent (`models/gemini-4-live`) over WebSockets.
  * - Accepts `16 kHz` mono PCM-16 caller audio via a non-blocking send queue
  * - Emits `24 kHz` mono PCM-16 AI speech audio directly to the telephony TX uplink (or speaker)
  * - Configures low-latency Gemini Live VAD (`silenceDurationMs=280`), non-blocking tool calls,
@@ -867,7 +867,7 @@ class GeminiLiveVoiceClient(
         }
 
         val setup = JSONObject()
-            .put("model", "models/gemini-3.8-live")
+            .put("model", "models/gemini-4-live")
             .put(
                 "generationConfig",
                 JSONObject()

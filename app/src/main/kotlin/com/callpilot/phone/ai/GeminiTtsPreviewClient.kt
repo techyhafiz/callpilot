@@ -48,18 +48,25 @@ internal data class DecodedPcmAudio(
 )
 
 /**
- * Plays authentic Gemini neural voices (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`,
- * and `models/gemini-3.8-live` matching live in-call audio) for in-app voice auditions.
+ * Plays authentic Gemini neural voices (`gemini-3.8-flash-lite-tts`, `gemini-3.8-flash-tts`,
+ * and `models/gemini-4-live` matching live in-call audio) for in-app voice auditions.
  *
  * Uses strict atomic generation tokens and synchronized hardware/network teardown so rapid taps,
  * Stop clicks, or sheet dismissals never play two voices simultaneously or replay stale requests.
  */
 object GeminiTtsPreviewClient {
     private const val TAG = "GeminiTtsPreview"
-    private const val LIVE_WS_MODEL = "models/gemini-3.8-live"
+    internal const val LIVE_WS_MODEL = "models/gemini-4-live"
     private const val LIVE_WS_ENDPOINT =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-    private const val TTS_INTERACTIONS_MODEL = "gemini-3.8-flash-tts"
+    internal val INTERACTIONS_TTS_MODELS = listOf(
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+    )
+    internal val GENERATE_CONTENT_TTS_MODELS = listOf(
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+    )
 
     private data class PendingFallback(
         val gen: Long,
@@ -251,7 +258,7 @@ object GeminiTtsPreviewClient {
     ): GeminiFetchOutcome {
         var lastErrorMsg = "Could not load $voiceName sample — check Gemini key or internet"
 
-        // 1. Live WebSocket (`models/gemini-3.8-live`) guarantees exact voice match with live calls
+        // 1. Live WebSocket (`models/gemini-4-live`) guarantees exact voice match with live calls
         // and distinct voice timbre for every catalog voice (`Charon`, `Fenrir`, `Kore`, etc.).
         if (gen != generationSeq.get()) return GeminiFetchOutcome.Failed("Cancelled")
         val liveResult = fetchViaLiveWebSocket(apiKey, text, voiceName, gen)
@@ -265,24 +272,30 @@ object GeminiTtsPreviewClient {
         // 2. Fallback to dedicated unary Gemini TTS over v1beta/interactions if REST is supported.
         if (gen != generationSeq.get()) return GeminiFetchOutcome.Failed("Cancelled")
         if (!skipInteractionsRest) {
-            val interResult = fetchViaInteractions(apiKey, text, voiceName, gen)
-            if (interResult.audio != null) {
-                return GeminiFetchOutcome.Audio(interResult.audio, "interactions-tts")
+            var allUnsupported = true
+            for (model in INTERACTIONS_TTS_MODELS) {
+                if (gen != generationSeq.get()) return GeminiFetchOutcome.Failed("Cancelled")
+                val interResult = fetchViaInteractions(apiKey, model, text, voiceName, gen)
+                if (interResult.audio != null) {
+                    return GeminiFetchOutcome.Audio(interResult.audio, "interactions-tts:$model")
+                }
+                if (!interResult.unsupportedSchemaOrModel) {
+                    allUnsupported = false
+                }
+                if (interResult.errorMessage != null) {
+                    lastErrorMsg = interResult.errorMessage
+                }
             }
-            if (interResult.unsupportedSchemaOrModel) {
+            if (allUnsupported) {
                 skipInteractionsRest = true
-            }
-            if (interResult.errorMessage != null) {
-                lastErrorMsg = interResult.errorMessage
             }
         }
 
         // 3. Fallback to unary generateContent TTS endpoints with explicit ?key=.
         if (gen != generationSeq.get()) return GeminiFetchOutcome.Failed("Cancelled")
         if (!skipGenerateContentTtsRest) {
-            val models = listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
             var allUnsupported = true
-            for (model in models) {
+            for (model in GENERATE_CONTENT_TTS_MODELS) {
                 if (gen != generationSeq.get()) return GeminiFetchOutcome.Failed("Cancelled")
                 val gcResult = fetchViaGenerateContent(apiKey, model, text, voiceName, gen)
                 if (gcResult.audio != null) {
@@ -439,7 +452,8 @@ object GeminiTtsPreviewClient {
                     }
                 }
 
-                if (sc.optBoolean("turnComplete", false)) {
+                val hasAudio = synchronized(chunkLock) { pcmBuffer.size() > 0 }
+                if (sc.optBoolean("turnComplete", false) || (sc.optBoolean("generationComplete", false) && hasAudio)) {
                     if (finished.compareAndSet(false, true)) {
                         val allPcm = synchronized(chunkLock) { pcmBuffer.toByteArray() }
                         val alignedLen = allPcm.size and 1.inv()
@@ -485,7 +499,7 @@ object GeminiTtsPreviewClient {
         activeWs = wsRef
 
         val audio = try {
-            withTimeoutOrNull(10_000L) {
+            withTimeoutOrNull(15_000L) {
                 val ready = setupDone.await()
                 if (!ready || gen != generationSeq.get()) null else audioDone.await()
             }
@@ -500,48 +514,62 @@ object GeminiTtsPreviewClient {
         )
     }
 
+    internal fun buildInteractionsRequestBody(
+        model: String,
+        text: String,
+        voiceName: String,
+    ): String = JSONObject()
+        .put("model", model)
+        .put(
+            "input",
+            JSONArray().put(
+                JSONObject()
+                    .put("type", "user_input")
+                    .put(
+                        "content",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("type", "text")
+                                .put("text", text)
+                                .put(
+                                    "annotations",
+                                    JSONArray().put(
+                                        JSONObject()
+                                            .put("type", "speech_metadata")
+                                            .put("style", "Clear, warm, natural"),
+                                    ),
+                                ),
+                        ),
+                    ),
+            ),
+        )
+        .put("response_modalities", JSONArray().put("audio"))
+        .put(
+            "response_format",
+            JSONObject()
+                .put("type", "audio")
+                .put("mime_type", "audio/l16"),
+        )
+        .put(
+            "generation_config",
+            JSONObject().put(
+                "speech_config",
+                JSONArray().put(
+                    JSONObject().put("voice", voiceName),
+                ),
+            ),
+        )
+        .toString()
+
     private fun fetchViaInteractions(
         apiKey: String,
+        model: String,
         text: String,
         voiceName: String,
         gen: Long,
     ): EndpointAttemptResult {
         if (gen != generationSeq.get()) return EndpointAttemptResult()
-        val bodyJson = JSONObject()
-            .put("model", TTS_INTERACTIONS_MODEL)
-            .put(
-                "input",
-                JSONArray().put(
-                    JSONObject()
-                        .put("type", "text")
-                        .put("text", text)
-                        .put(
-                            "annotations",
-                            JSONArray().put(
-                                JSONObject()
-                                    .put("type", "speech_metadata")
-                                    .put("style", "Clear, warm, natural"),
-                            ),
-                        ),
-                ),
-            )
-            .put("response_modalities", JSONArray().put("audio"))
-            .put(
-                "response_format",
-                JSONObject()
-                    .put("type", "audio")
-                    .put("mime_type", "audio/l16"),
-            )
-            .put(
-                "generation_config",
-                JSONObject().put(
-                    "speech_config",
-                    JSONArray().put(
-                        JSONObject().put("voice", voiceName),
-                    ),
-                ),
-            )
-            .toString()
+        val bodyJson = buildInteractionsRequestBody(model, text, voiceName)
 
         val req = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/interactions?key=$apiKey")
