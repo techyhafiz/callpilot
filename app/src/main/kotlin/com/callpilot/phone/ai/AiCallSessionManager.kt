@@ -166,6 +166,10 @@ object AiCallSessionManager {
     private var turnActivityOpen = false
 
     @Volatile
+    internal var serverTelephonyVadActive: Boolean = false
+        private set
+
+    @Volatile
     private var callAudioReadyDeferred: CompletableDeferred<Boolean>? = null
 
     @Volatile
@@ -634,6 +638,7 @@ object AiCallSessionManager {
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
         turnActivityOpen = false
+        serverTelephonyVadActive = false
         turnPhase = TurnPhase.LISTENING
         aiPlaybackEndMs = 0L
         callAudioReadyDeferred = null
@@ -1417,6 +1422,7 @@ object AiCallSessionManager {
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
         turnActivityOpen = false
+        serverTelephonyVadActive = false
         turnPhase = TurnPhase.LISTENING
         aiPlaybackEndMs = 0L
         pendingGreetingCue = null
@@ -1620,6 +1626,7 @@ object AiCallSessionManager {
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
         turnActivityOpen = false
+        serverTelephonyVadActive = false
         turnPhase = TurnPhase.LISTENING
         aiPlaybackEndMs = 0L
         pendingGreetingCue = null
@@ -1681,6 +1688,7 @@ object AiCallSessionManager {
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
         turnActivityOpen = false
+        serverTelephonyVadActive = false
         turnPhase = TurnPhase.LISTENING
         aiPlaybackEndMs = 0L
         callAudioReadyDeferred = null
@@ -2081,6 +2089,8 @@ object AiCallSessionManager {
             trainingRules = AiVaultStore.activeTrainingRulesForLiveCalls(appCtx),
         )
         val resolvedVoiceName = AiVaultStore.effectiveVoiceName(appCtx, activePersona)
+        val useServerTelephonyVad = !isSelfCall && !isTestBench
+        serverTelephonyVadActive = useServerTelephonyVad
         return voiceClient.startSession(
             apiKey = settings.geminiApiKey,
             systemPrompt = prompt,
@@ -2088,8 +2098,9 @@ object AiCallSessionManager {
             customVocabulary = activeVocabNames,
             initialTriggerText = initialTriggerText,
             allowHandoff = policy.allowHandoff && !isSelfCall,
-            manualTurnControl = true,
+            manualTurnControl = !useServerTelephonyVad,
             allowOwnerAdminTools = isSelfCall && !isTestBench,
+            useTelephony8k = useServerTelephonyVad,
             contextRecapProvider = { buildRecentTranscriptRecap() },
             callbacks = object : GeminiLiveVoiceClient.Callbacks {
                 override fun onConnected() {
@@ -2134,9 +2145,16 @@ object AiCallSessionManager {
                 override fun onInputTranscript(text: String) {
                     val clean = text.trim()
                     if (clean.isNotEmpty()) {
-                        synchronized(currentTurnLiveBuffer) {
+                        val combined = synchronized(currentTurnLiveBuffer) {
                             if (currentTurnLiveBuffer.isNotEmpty()) currentTurnLiveBuffer.append(' ')
                             currentTurnLiveBuffer.append(clean)
+                            currentTurnLiveBuffer.toString().trim()
+                        }
+                        if (serverTelephonyVadActive) {
+                            lastCallerTurnText = combined
+                            if (turnPhase != TurnPhase.AI_SPEAKING) {
+                                _state.update { it.copy(isCallerSpeaking = true) }
+                            }
                         }
                     }
                     appendOrMergeLiveCallerEntry(text)
@@ -2509,6 +2527,11 @@ object AiCallSessionManager {
     internal fun onAiAudioChunkPlayed(pcm24k: ByteArray) {
         pendingGreetingCue = null
         silentTurnRetryCount = 0
+        currentCallerLiveOpen = false
+        synchronized(currentTurnLiveBuffer) { currentTurnLiveBuffer.setLength(0) }
+        if (_state.value.isCallerSpeaking) {
+            _state.update { it.copy(isCallerSpeaking = false) }
+        }
         aiThinkingWatchdogJob?.cancel()
         aiThinkingWatchdogJob = null
         aiUnlockJob?.cancel()
@@ -2539,12 +2562,20 @@ object AiCallSessionManager {
         aiSpeakingWatchdogJob = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
-        if (!receivedAudio && _state.value.mode == AiCallMode.AI_HANDLING && silentTurnRetryCount < 1) {
+        val hasCueOrCallerSpeech = !pendingGreetingCue.isNullOrBlank() ||
+            synchronized(currentTurnLiveBuffer) { currentTurnLiveBuffer.isNotBlank() }
+        val canRetrySilent = !receivedAudio &&
+            _state.value.mode == AiCallMode.AI_HANDLING &&
+            silentTurnRetryCount < 1
+        val allowRetryInMode = !serverTelephonyVadActive || hasCueOrCallerSpeech
+        if (canRetrySilent && allowRetryInMode) {
             triggerSilentTurnRecovery()
             return
         }
         silentTurnRetryCount = 0
         pendingGreetingCue = null
+        currentCallerLiveOpen = false
+        synchronized(currentTurnLiveBuffer) { currentTurnLiveBuffer.setLength(0) }
         val nowMs = System.nanoTime() / 1_000_000L
         val remainingMs = if (receivedAudio) (aiPlaybackEndMs - nowMs).coerceIn(0L, 4_500L) + 220L else 120L
         unlockListeningAfterPlayback(remainingMs)
@@ -2589,6 +2620,11 @@ object AiCallSessionManager {
             vad.feedPcm(pcm16k)
             return
         }
+        if (serverTelephonyVadActive) {
+            // Isolated SIM bridge has no speaker echo; stream continuous 8 kHz for Server VAD + barge-in.
+            voiceClient.sendCallerPcm16kAs8k(pcm16k)
+            return
+        }
         if (turnPhase != TurnPhase.LISTENING && turnPhase != TurnPhase.HUMAN_SPEAKING) {
             return
         }
@@ -2598,8 +2634,13 @@ object AiCallSessionManager {
         }
     }
 
-    internal fun setTurnStateForTest(mode: AiCallMode, vad: EnergyVadSegmenter? = null) {
+    internal fun setTurnStateForTest(
+        mode: AiCallMode,
+        vad: EnergyVadSegmenter? = null,
+        serverTelephonyVad: Boolean = false,
+    ) {
         vadSegmenter = vad
+        serverTelephonyVadActive = serverTelephonyVad
         aiThinkingWatchdogJob?.cancel()
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()

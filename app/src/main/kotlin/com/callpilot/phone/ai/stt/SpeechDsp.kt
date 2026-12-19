@@ -23,6 +23,11 @@ object SpeechDsp {
     private const val N_FFT = 512
     private const val HOP = 128 // 75% overlap (noverlap = 384)
     private const val HALF_BINS = (N_FFT / 2) + 1 // 257
+    private const val DEFAULT_SNR_DB = 20.0
+    private const val SNR_PCT_HIGH = 85.0
+    private const val SNR_PCT_LOW = 15.0
+    private const val SNR_DB_SCALE = 20.0
+    private const val SNR_ROUND_FACTOR = 100.0
 
     data class DspResult(
         val pcm: ByteArray,
@@ -42,6 +47,18 @@ object SpeechDsp {
 
     private val COS_TABLE = DoubleArray(N_FFT / 2) { k -> cos(2.0 * PI * k / N_FFT) }
     private val SIN_TABLE = DoubleArray(N_FFT / 2) { k -> sin(2.0 * PI * k / N_FFT) }
+
+    fun estimateSnrDb(rawPcm: ByteArray): Double {
+        if (rawPcm.size < FRAME_SAMPLES * 2) return DEFAULT_SNR_DB
+        val x = pcmToDoubles(rawPcm)
+        val nFrames = x.size / FRAME_SAMPLES
+        if (nFrames <= 0) return DEFAULT_SNR_DB
+        val frameRms = computeFrameRms(x, nFrames)
+        val p85 = percentile(frameRms, SNR_PCT_HIGH)
+        val p15 = percentile(frameRms, SNR_PCT_LOW)
+        val snrDb = SNR_DB_SCALE * log10(max(1.0, p85) / max(1.0, p15))
+        return (snrDb * SNR_ROUND_FACTOR).roundToInt() / SNR_ROUND_FACTOR
+    }
 
     fun ultraDsp(
         rawPcm: ByteArray,

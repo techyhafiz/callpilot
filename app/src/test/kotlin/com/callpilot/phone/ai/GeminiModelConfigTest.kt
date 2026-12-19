@@ -1,5 +1,7 @@
 package com.callpilot.phone.ai
 
+import com.callpilot.phone.ai.stt.GeminiTranscribeClient
+import com.callpilot.phone.ai.stt.SpeechDsp
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -127,5 +129,65 @@ class GeminiModelConfigTest {
             "Charon",
             req.getJSONObject("generation_config").getJSONArray("speech_config").getJSONObject(0).getString("voice"),
         )
+    }
+
+    @Test
+    fun transcribeLive1SetupUsesSmartModeAutoLangAndReplaceBufferSemantics() {
+        assertEquals("models/gemini-transcribe-live-1", GeminiTranscribeClient.TRANSCRIBE_MODEL)
+        assertEquals("SMART", GeminiTranscribeClient.TRANSCRIBE_MODE)
+
+        val bigVocab = (1..1_050).map { "Term$it" }
+        val setup = GeminiTranscribeClient.buildSetupFrame(bigVocab).getJSONObject("setup")
+        assertEquals("models/gemini-transcribe-live-1", setup.getString("model"))
+        val modal = setup.getJSONObject("generationConfig").getJSONArray("responseModalities")
+        assertEquals("TEXT", modal.getString(0))
+
+        val transCfg = setup.getJSONObject("inputAudioTranscription")
+        assertEquals("SMART", transCfg.getString("mode"))
+        assertEquals(0, transCfg.getJSONArray("languageCodes").length())
+        assertEquals(1_000, transCfg.getJSONArray("customVocabulary").length())
+
+        // SMART mode replaces cumulative buffer (uses last non-blank final) rather than concatenating.
+        assertEquals(
+            "Hello world from CallPilot.",
+            GeminiTranscribeClient.resolveTranscript(
+                finalParts = listOf("Hello", "Hello world", "Hello world from CallPilot."),
+                lastInterim = "Hello world",
+                mode = "SMART",
+            ),
+        )
+        assertEquals(
+            "Interim fallback",
+            GeminiTranscribeClient.resolveTranscript(
+                finalParts = emptyList(),
+                lastInterim = "  Interim fallback  ",
+                mode = "SMART",
+            ),
+        )
+        assertEquals(
+            "Part one Part two",
+            GeminiTranscribeClient.resolveTranscript(
+                finalParts = listOf("Part one", "Part two"),
+                lastInterim = "",
+                mode = "VERBATIM",
+            ),
+        )
+    }
+
+    @Test
+    fun estimateSnrDbHandlesShortAndActivePcmWithoutDspOverhead() {
+        assertEquals(20.0, SpeechDsp.estimateSnrDb(ByteArray(32)), 0.001)
+
+        // Mix quiet floor frames and active speech frames so p85 >> p15.
+        val quiet = ByteArray(16_000 * 2 / 4) // 250 ms near-zero floor
+        val active = ByteArray(16_000 * 2) // 1 s high-energy wave
+        for (i in 0 until active.size / 2) {
+            val v: Short = if ((i / 16) % 2 == 0) 6000 else -6000
+            active[i * 2] = (v.toInt() and 0xFF).toByte()
+            active[i * 2 + 1] = ((v.toInt() shr 8) and 0xFF).toByte()
+        }
+        val combined = quiet + active
+        val snr = SpeechDsp.estimateSnrDb(combined)
+        assertTrue("Expected positive SNR for speech above silence, got $snr", snr > 20.0)
     }
 }

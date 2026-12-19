@@ -892,4 +892,75 @@ class GeminiLiveSetupTest {
         GeminiTtsPreviewClient.stop()
         assertTrue(GeminiTtsPreviewClient.currentGenerationForTest() > bumped)
     }
+
+    @Test
+    fun telephony8kSetupDownsamplerAndContextUpdateMatchSpec() {
+        val client = GeminiLiveVoiceClient()
+        val setup = client.buildSetupFrame(
+            resumeHandle = null,
+            manualTurnControl = false,
+            telephonyMode = true,
+        ).getJSONObject("setup")
+
+        val speechCfg = setup.getJSONObject("generationConfig").getJSONObject("speechConfig")
+        assertEquals(GeminiLiveVoiceClient.DEFAULT_SPEECH_LANGUAGE_CODE, speechCfg.getString("languageCode"))
+
+        val rtInput = setup.getJSONObject("realtimeInputConfig")
+        assertEquals("TURN_INCLUDES_ONLY_ACTIVITY", rtInput.getString("turnCoverage"))
+        val vad = rtInput.getJSONObject("automaticActivityDetection")
+        assertFalse(vad.getBoolean("disabled"))
+        assertEquals("START_SENSITIVITY_HIGH", vad.getString("startOfSpeechSensitivity"))
+        assertEquals(100, vad.getInt("prefixPaddingMs"))
+        assertEquals("END_SENSITIVITY_LOW", vad.getString("endOfSpeechSensitivity"))
+        assertEquals(GeminiLiveVoiceClient.TELEPHONY_SILENCE_DURATION_MS, vad.getInt("silenceDurationMs"))
+
+        // Context update frame contains systemInstruction parts without opening a new socket
+        val ctx = GeminiLiveVoiceClient.buildContextUpdateFrame("Tell callers owner is at a party.")
+        val ctxParts = ctx.getJSONObject("contextUpdate")
+            .getJSONObject("systemInstruction")
+            .getJSONArray("parts")
+        assertEquals("Tell callers owner is at a party.", ctxParts.getJSONObject(0).getString("text"))
+
+        // Downsampler halves PCM byte count accurately and rejects < 4 byte inputs
+        assertEquals(0, GeminiLiveVoiceClient.downsample16kTo8kPcm(ByteArray(2)).size)
+        val tone16k = synthTone16k(freqHz = 500.0, amp = 8000.0, seconds = 0.04) // 1280 bytes
+        val tone8k = GeminiLiveVoiceClient.downsample16kTo8kPcm(tone16k)
+        assertEquals(tone16k.size / 2, tone8k.size)
+        val rms8k = com.callpilot.phone.helpers.CallAudioLevelMonitor.computeNormalizedPcm16Rms(tone8k)
+        assertTrue("Expected preserved 8 kHz tone energy, got rms=$rms8k", rms8k > 0.3f)
+    }
+
+    @Test
+    fun serverTelephonyVadStreamsContinuouslyAndAvoidsPhantomSilentRetry() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AiSettingsStore.updateApiKeys(app, geminiKey = "test-gemini-key", groqKey = "")
+
+        var localVadTriggered = 0
+        val spyVad = EnergyVadSegmenter(
+            onSpeechStart = { localVadTriggered++ },
+            onTurnComplete = { _, _ -> localVadTriggered++ },
+        )
+        AiCallSessionManager.setTurnStateForTest(
+            mode = AiCallMode.AI_HANDLING,
+            vad = spyVad,
+            serverTelephonyVad = true,
+        )
+
+        val speech = synthTone16k(freqHz = 500.0, amp = 7000.0, seconds = 0.5)
+        val silence = ByteArray(16_000 * 2 * 500 / 1000)
+
+        // Even after AI speaks or listens, routeIncomingCallerPcm never triggers local VAD in Server-VAD mode.
+        AiCallSessionManager.routeIncomingCallerPcm(speech, spyVad, feedVoiceClient = true)
+        AiCallSessionManager.routeIncomingCallerPcm(silence, spyVad, feedVoiceClient = true)
+        AiCallSessionManager.onAiAudioChunkPlayed(ByteArray(4800))
+        assertEquals(AiCallSessionManager.TurnPhase.AI_SPEAKING, AiCallSessionManager.turnPhase)
+        AiCallSessionManager.routeIncomingCallerPcm(speech, spyVad, feedVoiceClient = true)
+        assertEquals(0, localVadTriggered)
+
+        // With empty caller buffer in Server-VAD mode, silent turn done unlocks LISTENING directly.
+        AiCallSessionManager.onAiTurnDone(receivedAudio = false)
+        assertTrue(AiCallSessionManager.turnPhase != AiCallSessionManager.TurnPhase.AI_THINKING)
+        Thread.sleep(220L)
+        assertEquals(AiCallSessionManager.TurnPhase.LISTENING, AiCallSessionManager.turnPhase)
+    }
 }

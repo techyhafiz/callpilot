@@ -25,15 +25,12 @@ Phonexa runs everything directly on the Android device (no PC bridge required) b
 │  │  • Test Bench: In-App Mic / WAV Test Harness (16 kHz mono PCM-16)     │ │
 │  └──────────────────────────┬────────────────────────────────────────────┘ │
 │                             ▼                                              │
-│  ┌─ 2. Phase 1 STT Pipeline (Per Speech Turn) ───────────────────────────┐ │
-│  │  [DSP ~2 ms] 100 Hz 4th-order HPF + SNR-gated Wiener + p85 AGC +      │ │
-│  │              tanh limiter + restore_presence() (1.9 kHz +9 dB shelf)  │ │
+│  ┌─ 2. Phase 1 STT Pipeline (Listen-Only Captions & Test Bench) ──────────┐ │
+│  │  [Primary Ear] models/gemini-transcribe-live-1 (SMART, raw 16 kHz)    │ │
+│  │     languageCodes=[], replace-buffer semantics, zero pre-Gemini DSP   │ │
 │  │      │                                                                │ │
 │  │      ▼                                                                │ │
-│  │  [VAD Slicer] 384 ms pre-speech ring, 700 ms hangover, 200 ms EOS     │ │
-│  │      │                                                                │ │
-│  │      ├─► [Primary Ear] models/gemini-3.5-transcribe-live (WebSocket)  │ │
-│  │      │     + customVocabulary = ContactsCache names                   │ │
+│  │  [Lazy DSP ~2 ms] ultraDsp + restorePresence (ONLY if fallbacks run)  │ │
 │  │      ├─► [Toggle: useGroqRescue ON/OFF] Groq whisper-large-v3         │ │
 │  │      │     (temperature=0, en/hi hint, turbo 429 failover, slot guard)│ │
 │  │      └─► [Toggle: useIndicHindi ON/OFF] IndicConformer-HI (188 MB)    │ │
@@ -43,10 +40,11 @@ Phonexa runs everything directly on the Android device (no PC bridge required) b
 │  ┌─ 3. AI Brain & Two-Way Voice Agent ───────────────────────────────────┐ │
 │  │  • models/gemini-live-1 (primary) -> models/gemini-4-live (failover)  │ │
 │  │    over BidiGenerateContent (AUDIO out 24 kHz PCM)                    │ │
-│  │  • System prompt (Profile + Mode: Busy/Driving/Sleeping/Exam/Lecture) │ │
+│  │  • SIM calls: native 8 kHz continuous stream + Server Telephony VAD   │ │
+│  │    (END_SENSITIVITY_LOW, 500 ms) — natural caller barge-in, zero DSP  │ │
+│  │  • Self-Call & Test Bench: echo-safe 16 kHz + local EnergyVadSegmenter│ │
 │  │  • Live tools: get_current_time_ist, save_caller_message,             │ │
 │  │    create_reminder, handoff_to_user, end_call                         │ │
-│  │  • Receives Phase 1 STT verified transcript + slot_flags as context   │ │
 │  │  • Barge-in: serverContent.interrupted -> instant TX flush (~3 ms)    │ │
 │  └──────────────────────────┬────────────────────────────────────────────┘ │
 │                             │ 24 kHz mono PCM-16 + Control Messages        │
@@ -278,34 +276,35 @@ Sources: Android Knowledge Base (`kb://android/develop/background-work/services/
 
 Mapped directly from [android_phase1_stt_spec.md](file:///c:/Users/mujaw/.gemini/antigravity/brain/493530cd-ba38-45d6-898d-efca27e09458/android_phase1_stt_spec.md) and its reference implementations:
 
-### 6.1 Stage 1: On-Device DSP (Pure Kotlin, ~2 ms, 0 MB)
-1. **`ultra_dsp()`** (`ultra_stt_v3.py`):
+### 6.1 Stage 1: Lazy On-Device DSP (Pure Kotlin, ~2 ms, 0 MB — Fallbacks Only)
+1. **`SpeechDsp.estimateSnrDb()`**: Lightweight `O(N)` frame RMS SNR estimate used when `gemini-transcribe-live-1` runs on **raw 16 kHz PCM** without altering speech acoustics.
+2. **`ultra_dsp()` + `restore_presence()`** (`ultra_stt_v3.py` / `ultra_stt_v6.py`): Evaluated **lazily** only when optional `IndicConformer-HI` or `Groq Rescue` runs:
    - **100 Hz 4th-order Butterworth High-Pass Filter** (`sosfilt` biquad cascade on `FloatArray` / `DoubleArray`).
    - **SNR-gated STFT Wiener Denoiser**: Compute 20 ms block RMS (`320` samples @ 16 kHz); `snrDb = 20 * log10(p85 / p15)`. If `snrDb < 11.5`: 512-sample FFT with 384-sample overlap (`75%`), noise floor = `20th percentile` magnitude per bin, Wiener gain clamped to `[0.18, 1.0]` smoothed with `3x3` box filter, inverse STFT overlap-add.
    - **Safe `p85` AGC + `tanh` Limiter**: Scale if `p85 > 30` toward `5000.0` (clamped `[0.3x, 4.0x]`), then `30000.0 * tanh(x / 30000.0)`.
-2. **`restore_presence()`** (`ultra_stt_v6.py`):
-   - Welch PSD spectral tilt check (`3000–6000 Hz` vs `400–1800 Hz`): if muffled telephony speech, blend a bounded `1.9 kHz`, `+9 dB`, `Q = 0.707` biquad high-shelf lift and peak-normalize `<= 31500`.
+   - **`restore_presence()`**: Welch PSD spectral tilt check (`3000–6000 Hz` vs `400–1800 Hz`): if muffled telephony speech, blend a bounded `1.9 kHz`, `+9 dB`, `Q = 0.707` biquad high-shelf lift and peak-normalize `<= 31500`.
 
 ### 6.2 Stage 2: Turn Segmentation (VAD)
 - Modeled on `audio_pipeline.py`: `32 ms` frames (`512` samples @ 16 kHz), `384 ms` pre-speech ring buffer, `700 ms` hangover, `200 ms` end-of-speech trigger.
-- Feeds finished speech turns (`16 kHz` mono PCM-16) to the STT orchestrator and sends `realtimeInput.audioStreamEnd = true` for **Hybrid VAD** fast finalization.
+- Used for Listen-Only Captions, Mic Test Bench, and speakerphone Self-Call echo gating (bypassed completely on isolated 2-way SIM calls where Gemini Server Telephony VAD handles turn-taking and barge-in directly).
 
-### 6.3 Stage 3: Primary Ear (`models/gemini-3.5-transcribe-live`)
+### 6.3 Stage 3: Primary Ear (`models/gemini-transcribe-live-1`, `SMART`)
 - Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$GEMINI_API_KEY`
 - Official WebSocket Setup message:
   ```json
   {
     "setup": {
-      "model": "models/gemini-3.5-transcribe-live",
+      "model": "models/gemini-transcribe-live-1",
       "generationConfig": { "responseModalities": ["TEXT"] },
       "inputAudioTranscription": {
+        "mode": "SMART",
         "languageCodes": [],
-        "customVocabulary": ["...contacts from ContactsCache..."]
+        "customVocabulary": ["...up to 1,000 contacts/vocabulary terms..."]
       }
     }
   }
   ```
-- Stream DSP-cleaned PCM with adaptive leading/trailing silence padding in `6400`-byte (`200 ms`) Base64 chunks (`"mimeType": "audio/pcm;rate=16000"`), then `"audioStreamEnd": true`, collecting `serverContent.inputTranscription.text`. Prewarm the next socket connection while decoding so consecutive turns have near-zero handshake latency.
+- Streams **raw `16 kHz` PCM** (no `ultra_dsp`) with `200 ms` leading / `300 ms` trailing silence padding in `3,200`-byte (`100 ms`) paced Base64 chunks (`"mimeType": "audio/pcm;rate=16000"`), then `"audioStreamEnd": true`, applying `SMART` replace-buffer semantics (`finals.last()`). Prewarms the next socket connection while decoding so consecutive turns have near-zero handshake latency.
 
 ### 6.4 Stage 4: Rescue & Verification Ear (`Groq whisper-large-v3` — Runtime Toggleable)
 - **Live Toggle (`useGroqRescue`: ON/OFF)** exposed both in AI Settings **and** live during calls / Mic-WAV Test Bench so the user can test Gemini-only vs Gemini+Groq side-by-side at any time.
@@ -355,7 +354,10 @@ Sources: Official Gemini Live API WebSocket docs (`gemini-api-guides/live-api/ge
 - **Model:** `models/gemini-live-1` primary, with automatic quota/availability failover (15-min cooldown, reset on API key change) to `models/gemini-4-live` (`MINIMAL` default) over `BidiGenerateContent`
 - **Setup Frame (`BidiGenerateContentSetup`):**
   - `generationConfig.responseModalities`: `["AUDIO"]` (outputs native **`24 kHz` mono 16-bit LE PCM** -> feeds directly into `ShellService` TX uplink `AudioTrack`!)
-  - `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`: user-selectable voice (e.g., `Charon`, `Puck`, `Kore`, `Aoede`)
+  - `generationConfig.speechConfig`: `languageCode: "en-IN"` + `voiceConfig.prebuiltVoiceConfig.voiceName` (e.g., `Charon`, `Puck`, `Kore`, `Aoede`)
+  - **SIM Telephony Input (`useTelephony8k = true`)**: Downsamples `16 kHz` RX PCM to native **`8 kHz`** (`audio/pcm;rate=8000`) via 5-tap binomial FIR and streams continuously with built-in Server Telephony VAD (`disabled: false`, `START_SENSITIVITY_HIGH`, `END_SENSITIVITY_LOW`, `silenceDurationMs: 500`, `TURN_INCLUDES_ONLY_ACTIVITY`), enabling zero-DSP accuracy and natural caller barge-in.
+  - **Self-Call & Test Bench**: Keeps manual turn gating (`automaticActivityDetection.disabled = true`) with local `EnergyVadSegmenter` so speakerphone output cannot echo back into Gemini.
+  - Mid-session instruction updates can be pushed over the live socket via `contextUpdate.systemInstruction`.
   - `systemInstruction`: Dynamic prompt built from Phonexa's active **Assistant Mode** (`Busy`, `Driving`, `Sleeping`, `Exam`, `Lecture`, custom "Ask AI to call" objective, caller name/relationship/category from `ContactsCache`, and IST clock)
   - `inputAudioTranscription` & `outputAudioTranscription`: `{}` (records both caller & AI turns into call transcript)
   - `contextWindowCompression`: `{ "slidingWindow": {} }` (prevents token-limit disconnect on long calls)
@@ -377,9 +379,9 @@ Sources: Official Gemini Live API WebSocket docs (`gemini-api-guides/live-api/ge
 | `sessionResumptionUpdate.newHandle` | Cache latest resumption handle if `resumable == true` |
 | `goAway` | Pre-open a replacement WebSocket using `sessionResumption.handle` before `timeLeft` expires |
 
-### 7.3 Coordinating Phase 1 Accurate STT with Live AI Voice
-- Audio frames from `ShellService` RX (`16 kHz`) are cleaned by on-device DSP and fed to both the Phase 1 STT pipeline (`gemini-3.5-transcribe-live` + optional Groq/IndicConformer + `slot_flags`) and the Voice session.
-- Whenever Phase 1 STT finalizes a rescued Hindi/Hinglish/sensitive-slot turn (or flags an uncertain `PIN`/`OTP`/`IFSC`), Phonexa injects an authoritative clarification/note into the Voice session and UI so critical numbers or Hindi details are never hallucinated.
+### 7.3 Separating 2-Way Live Voice from Listen-Only Phase 1 STT
+- **2-Way AI SIM Calls:** `ShellService` `16 kHz` RX frames are downsampled to `8 kHz` raw PCM and streamed directly to `GeminiLiveVoiceClient` (`models/gemini-live-1` / `models/gemini-4-live`) with Server Telephony VAD active — zero pre-DSP, zero local VAD blocking, and natural caller barge-in.
+- **Listen-Only Captions & Mic/WAV Test Bench:** Audio turns are transcribed by `Phase1SttEngine` (`models/gemini-transcribe-live-1` `SMART` on raw `16 kHz` PCM, with lazy `ultraDsp` + optional `Groq Rescue` / `IndicConformer-HI` and `slot_flags` guard).
 
 ---
 

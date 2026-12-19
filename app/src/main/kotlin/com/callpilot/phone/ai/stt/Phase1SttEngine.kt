@@ -5,9 +5,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Coordinates the Phase 1 STT architecture (`android_phase1_stt_spec.md`):
- *  1. On-device DSP (`ultraDsp` + `restorePresence`)
- *  2. Primary Ear (`models/gemini-3.5-transcribe-live` WebSocket)
+ * Coordinates the Phase 1 STT architecture (`ANDROID_AI_CALL_DOCS.md`):
+ *  1. Primary Ear (`models/gemini-transcribe-live-1`, `SMART` mode, raw `16 kHz` PCM without DSP)
+ *  2. Lazy On-Device DSP (`ultraDsp` + `restorePresence`) evaluated ONLY for optional fallback engines
  *  3. Optional IndicConformer-HI (`188 MB`, live toggleable ON/OFF)
  *  4. Rescue & Verification Ear (`Groq whisper-large-v3`, live toggleable ON/OFF)
  *  5. Sensitive Bank/OTP Slot Verification Guard (`slotFlags`)
@@ -16,6 +16,25 @@ class Phase1SttEngine(
     private val geminiClient: GeminiTranscribeClient = GeminiTranscribeClient(),
     private val groqClient: GroqWhisperClient = GroqWhisperClient(),
 ) {
+    private companion object {
+        const val INDIC_PAD_PRE_BYTES = 4_800
+        const val INDIC_PAD_POST_BYTES = 9_600
+        const val NS_PER_MS = 1_000_000L
+    }
+
+    private data class IndicResultArgs(
+        val indicClean: String,
+        val liveClean: String,
+        val enhanced: ByteArray,
+        val groqApiKey: String,
+        val useGroqRescue: Boolean,
+        val durSec: Double,
+        val contactNamesLower: Set<String>,
+        val customVocabulary: List<String>,
+        val snrDb: Double,
+        val elapsedMs: Long,
+    )
+
     data class SttTurnResult(
         val finalText: String,
         val primaryLiveText: String,
@@ -44,13 +63,18 @@ class Phase1SttEngine(
             .filter { it.isNotBlank() }
             .toSet()
 
-        val dsp = SpeechDsp.ultraDsp(rawPcm16kMono, wienerFloor = 0.18, snrThresh = 11.5)
+        var dspComputed = false
+        val dsp by lazy {
+            dspComputed = true
+            SpeechDsp.ultraDsp(rawPcm16kMono, wienerFloor = 0.18, snrThresh = 11.5)
+        }
         val enhanced by lazy { SpeechDsp.restorePresence(dsp.pcm) }
+        fun resolveSnrDb(): Double = if (dspComputed) dsp.snrDb else SpeechDsp.estimateSnrDb(rawPcm16kMono)
         val durSec = rawPcm16kMono.size / (SpeechDsp.SAMPLE_RATE * 2.0)
 
-        // 1. Primary Ear (Gemini 3.5 Transcribe Live)
+        // 1. Primary Ear (Gemini Transcribe Live 1 SMART on raw 16 kHz PCM; zero pre-Gemini DSP)
         val liveRes = geminiClient.transcribe(
-            pcm16kMono = dsp.pcm,
+            pcm16kMono = rawPcm16kMono,
             apiKey = geminiApiKey,
             customVocabulary = customVocabulary,
             prewarmNext = true,
@@ -62,52 +86,26 @@ class Phase1SttEngine(
         if (useIndicHindi && IndicConformerManager.isInstalled(context) &&
             (SttHeuristics.isHindiSuspected(liveClean) || liveClean.isEmpty())
         ) {
-            val padded = ByteArray(4800 + enhanced.size + 9600)
-            System.arraycopy(enhanced, 0, padded, 4800, enhanced.size)
+            val padded = ByteArray(INDIC_PAD_PRE_BYTES + enhanced.size + INDIC_PAD_POST_BYTES)
+            System.arraycopy(enhanced, 0, padded, INDIC_PAD_PRE_BYTES, enhanced.size)
             val (indicTxt, _) = IndicConformerManager.transcribe(context, padded)
             indicClean = SttHeuristics.cleanHypV5(indicTxt)
-            if (SttHeuristics.isPureDevanagariHindi(indicClean) ||
+            val pureDevanagari = SttHeuristics.isPureDevanagariHindi(indicClean) ||
                 (liveClean.isEmpty() && indicClean.isNotBlank())
-            ) {
-                val flags = if (useGroqRescue && groqApiKey.isNotBlank() &&
-                    SttHeuristics.shouldTriggerGroqRescue(indicClean, durSec, contactNamesLower)
-                ) {
-                    val gRes = groqClient.transcribe(
-                        enhanced,
-                        groqApiKey,
-                        languageHint = "hi",
+            if (pureDevanagari) {
+                return@withContext buildIndicResult(
+                    IndicResultArgs(
+                        indicClean = indicClean,
+                        liveClean = liveClean,
+                        enhanced = enhanced,
+                        groqApiKey = groqApiKey,
+                        useGroqRescue = useGroqRescue,
+                        durSec = durSec,
+                        contactNamesLower = contactNamesLower,
                         customVocabulary = customVocabulary,
-                    )
-                    val gTxt = gRes.text
-                    val slots = SttHeuristics.computeSlotFlags(
-                        indicClean,
-                        listOf(liveClean, gTxt),
-                        contactNamesLower,
-                    )
-                    return@withContext SttTurnResult(
-                        finalText = indicClean,
-                        primaryLiveText = liveClean,
-                        rescueText = gTxt,
-                        indicText = indicClean,
-                        routeLabel = "Indic-HI",
-                        slotFlags = slots,
-                        snrDb = dsp.snrDb,
-                        totalMs = (System.nanoTime() - t0) / 1_000_000L,
-                        languageHint = "hi",
-                    )
-                } else {
-                    SttHeuristics.computeSlotFlags(indicClean, listOf(liveClean), contactNamesLower)
-                }
-                return@withContext SttTurnResult(
-                    finalText = indicClean,
-                    primaryLiveText = liveClean,
-                    rescueText = "",
-                    indicText = indicClean,
-                    routeLabel = "Indic-HI",
-                    slotFlags = flags,
-                    snrDb = dsp.snrDb,
-                    totalMs = (System.nanoTime() - t0) / 1_000_000L,
-                    languageHint = "hi",
+                        snrDb = resolveSnrDb(),
+                        elapsedMs = (System.nanoTime() - t0) / NS_PER_MS,
+                    ),
                 )
             }
         }
@@ -163,7 +161,7 @@ class Phase1SttEngine(
             indicText = indicClean,
             routeLabel = routeLabel,
             slotFlags = slotFlags,
-            snrDb = dsp.snrDb,
+            snrDb = resolveSnrDb(),
             totalMs = (System.nanoTime() - t0) / 1_000_000L,
             languageHint = langHint,
             error = if (chosen.isEmpty()) liveRes.error else null,
@@ -281,6 +279,35 @@ class Phase1SttEngine(
             snrDb = dsp.snrDb,
             totalMs = (System.nanoTime() - t0) / 1_000_000L,
             languageHint = langHint,
+        )
+    }
+
+    private suspend fun buildIndicResult(args: IndicResultArgs): SttTurnResult {
+        var groqTxt = ""
+        val runGroq = args.useGroqRescue &&
+            args.groqApiKey.isNotBlank() &&
+            SttHeuristics.shouldTriggerGroqRescue(args.indicClean, args.durSec, args.contactNamesLower)
+        if (runGroq) {
+            val gRes = groqClient.transcribe(
+                args.enhanced,
+                args.groqApiKey,
+                languageHint = "hi",
+                customVocabulary = args.customVocabulary,
+            )
+            groqTxt = gRes.text
+        }
+        val witnesses = listOfNotNull(args.liveClean, groqTxt.takeIf { it.isNotEmpty() })
+        val slots = SttHeuristics.computeSlotFlags(args.indicClean, witnesses, args.contactNamesLower)
+        return SttTurnResult(
+            finalText = args.indicClean,
+            primaryLiveText = args.liveClean,
+            rescueText = groqTxt,
+            indicText = args.indicClean,
+            routeLabel = "Indic-HI",
+            slotFlags = slots,
+            snrDb = args.snrDb,
+            totalMs = args.elapsedMs,
+            languageHint = "hi",
         )
     }
 

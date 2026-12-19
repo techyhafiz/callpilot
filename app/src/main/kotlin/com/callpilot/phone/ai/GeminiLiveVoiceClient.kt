@@ -26,10 +26,11 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Bidirectional Gemini Live Voice Agent (`models/gemini-live-1` primary with automatic quota/availability
  * failover to `models/gemini-4-live`) over `BidiGenerateContent` WebSockets.
- * - Accepts `16 kHz` mono PCM-16 caller audio via a non-blocking send queue
+ * - Accepts native `8 kHz` (`audio/pcm;rate=8000`) or `16 kHz` (`audio/pcm;rate=16000`) mono PCM-16
+ *   caller audio via a non-blocking send queue (including 5-tap binomial `16k -> 8k` telephony downsampling)
  * - Emits `24 kHz` mono PCM-16 AI speech audio directly to the telephony TX uplink (or speaker)
- * - Configures low-latency Gemini Live VAD (`silenceDurationMs=280`), non-blocking tool calls,
- *   and real TTFA measurement without letting delayed STT rescue turns interrupt active speech.
+ * - Supports built-in Server Telephony VAD (`END_SENSITIVITY_LOW`, `silenceDurationMs=500`) on isolated
+ *   SIM lines, `en-IN` speech config, non-blocking tool calls, and mid-session `contextUpdate` frames.
  */
 class GeminiLiveVoiceClient(
     private val httpClient: OkHttpClient = AiHttpClients.liveWebSocketClient,
@@ -37,11 +38,33 @@ class GeminiLiveVoiceClient(
     companion object {
         const val PRIMARY_MODEL = "models/gemini-live-1"
         const val FALLBACK_MODEL = "models/gemini-4-live"
+        const val TELEPHONY_SAMPLE_RATE = 8_000
+        const val TELEPHONY_SILENCE_DURATION_MS = 500
+        const val DEFAULT_SPEECH_LANGUAGE_CODE = "en-IN"
         val LIVE_MODEL_ORDER: List<String> = listOf(PRIMARY_MODEL, FALLBACK_MODEL)
         internal const val PRIMARY_QUOTA_COOLDOWN_MS: Long = 15L * 60_000L
 
+        private const val WS_CLOSE_INTERNAL_ERROR = 1011
+        private const val WS_CLOSE_POLICY = 1008
+        private const val HTTP_TOO_MANY_REQUESTS = 429
+        private const val VAD_PREFIX_PADDING_MS = 100
+        private const val NON_TELEPHONY_SILENCE_DURATION_MS = 280
+        private const val FIR_WEIGHT_ADJ = 4
+        private const val FIR_WEIGHT_CENTER = 6
+        private const val FIR_ROUND_OFFSET = 8
+        private const val FIR_SHIFT = 4
+        private const val BYTE_MASK = 0xFF
+        private const val HIGH_BYTE_SHIFT = 8
+        private const val SHORT_SIGN_BIT = 0x8000
+        private const val USHORT_MOD = 0x10000
+
         internal fun isQuotaOrUnavailableError(code: Int?, reason: String?): Boolean {
-            if (code == 1011 || code == 1008 || code == 429) return true
+            if (code == WS_CLOSE_INTERNAL_ERROR ||
+                code == WS_CLOSE_POLICY ||
+                code == HTTP_TOO_MANY_REQUESTS
+            ) {
+                return true
+            }
             val low = reason?.lowercase().orEmpty()
             return low.contains("quota") ||
                 low.contains("rate limit") ||
@@ -53,6 +76,49 @@ class GeminiLiveVoiceClient(
                 low.contains("not found") ||
                 low.contains("unsupported model")
         }
+
+        private fun readLeShort(pcm: ByteArray, sampleIdx: Int): Int {
+            val base = sampleIdx * 2
+            val lo = pcm[base].toInt() and BYTE_MASK
+            val hi = pcm[base + 1].toInt() and BYTE_MASK
+            val raw = lo or (hi shl HIGH_BYTE_SHIFT)
+            return if (raw and SHORT_SIGN_BIT != 0) raw - USHORT_MOD else raw
+        }
+
+        internal fun downsample16kTo8kPcm(pcm16k: ByteArray): ByteArray {
+            val inSamples = pcm16k.size / 2
+            val outSamples = inSamples / 2
+            if (outSamples <= 0) return ByteArray(0)
+            val out = ByteArray(outSamples * 2)
+            val minVal = Short.MIN_VALUE.toInt()
+            val maxVal = Short.MAX_VALUE.toInt()
+            for (i in 0 until outSamples) {
+                val c = i * 2
+                val filtered = if (c >= 2 && c + 2 < inSamples) {
+                    val sum = readLeShort(pcm16k, c - 2) +
+                        FIR_WEIGHT_ADJ * readLeShort(pcm16k, c - 1) +
+                        FIR_WEIGHT_CENTER * readLeShort(pcm16k, c) +
+                        FIR_WEIGHT_ADJ * readLeShort(pcm16k, c + 1) +
+                        readLeShort(pcm16k, c + 2)
+                    (sum + FIR_ROUND_OFFSET) shr FIR_SHIFT
+                } else {
+                    (readLeShort(pcm16k, c) + readLeShort(pcm16k, c + 1)) / 2
+                }
+                val clamped = filtered.coerceIn(minVal, maxVal)
+                out[c] = (clamped and BYTE_MASK).toByte()
+                out[c + 1] = ((clamped shr HIGH_BYTE_SHIFT) and BYTE_MASK).toByte()
+            }
+            return out
+        }
+
+        internal fun buildContextUpdateFrame(systemInstruction: String): JSONObject =
+            JSONObject().put(
+                "contextUpdate",
+                JSONObject().put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))),
+                ),
+            )
     }
     interface Callbacks {
         fun onConnected()
@@ -141,6 +207,9 @@ class GeminiLiveVoiceClient(
     private var currentManualTurnControl: Boolean = true
 
     @Volatile
+    private var currentUseTelephony8k: Boolean = false
+
+    @Volatile
     private var currentAllowOwnerAdminTools: Boolean = false
 
     @Volatile
@@ -198,6 +267,7 @@ class GeminiLiveVoiceClient(
         allowHandoff: Boolean = true,
         manualTurnControl: Boolean = true,
         allowOwnerAdminTools: Boolean = false,
+        useTelephony8k: Boolean = false,
         contextRecapProvider: (() -> String)? = null,
     ): Boolean {
         stopSession()
@@ -218,6 +288,7 @@ class GeminiLiveVoiceClient(
         currentVocabulary = customVocabulary
         currentAllowHandoff = allowHandoff
         currentManualTurnControl = manualTurnControl
+        currentUseTelephony8k = useTelephony8k
         currentAllowOwnerAdminTools = allowOwnerAdminTools
         this.contextRecapProvider = contextRecapProvider
         currentCallbacks = callbacks
@@ -261,6 +332,28 @@ class GeminiLiveVoiceClient(
         if (!connected.get() || pcm16k.isEmpty()) return
         val b64 = Base64.encodeToString(pcm16k, Base64.NO_WRAP)
         enqueueRealtimeFrame("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
+    }
+
+    fun sendCallerPcm8k(pcm8k: ByteArray) {
+        if (!connected.get() || pcm8k.isEmpty()) return
+        val b64 = Base64.encodeToString(pcm8k, Base64.NO_WRAP)
+        val mime = "audio/pcm;rate=$TELEPHONY_SAMPLE_RATE"
+        enqueueRealtimeFrame("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"$mime"}}}""")
+    }
+
+    fun sendCallerPcm16kAs8k(pcm16k: ByteArray) {
+        val pcm8k = downsample16kTo8kPcm(pcm16k)
+        if (pcm8k.isNotEmpty()) {
+            sendCallerPcm8k(pcm8k)
+        }
+    }
+
+    fun sendContextUpdate(systemInstruction: String) {
+        val clean = systemInstruction.trim()
+        if (clean.isEmpty()) return
+        currentSystemPrompt = clean
+        if (!connected.get()) return
+        enqueueRealtimeFrame(buildContextUpdateFrame(clean).toString())
     }
 
     fun sendActivityStart() {
@@ -755,6 +848,7 @@ class GeminiLiveVoiceClient(
         manualTurnControl: Boolean = currentManualTurnControl,
         allowOwnerAdminTools: Boolean = currentAllowOwnerAdminTools,
         modelName: String = activeModel,
+        telephonyMode: Boolean = currentUseTelephony8k,
     ): JSONObject {
         val vocabArr = JSONArray()
         currentVocabulary.take(120).forEach { vocabArr.put(it) }
@@ -994,13 +1088,15 @@ class GeminiLiveVoiceClient(
                     .put("responseModalities", JSONArray().put("AUDIO"))
                     .put(
                         "speechConfig",
-                        JSONObject().put(
-                            "voiceConfig",
-                            JSONObject().put(
-                                "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", currentVoiceName.ifBlank { "Charon" }),
+                        JSONObject()
+                            .put("languageCode", DEFAULT_SPEECH_LANGUAGE_CODE)
+                            .put(
+                                "voiceConfig",
+                                JSONObject().put(
+                                    "prebuiltVoiceConfig",
+                                    JSONObject().put("voiceName", currentVoiceName.ifBlank { "Charon" }),
+                                ),
                             ),
-                        ),
                     ),
             )
             .put(
@@ -1015,15 +1111,21 @@ class GeminiLiveVoiceClient(
                         JSONObject().put("disabled", true),
                     )
                 } else {
+                    val endSensitivity = if (telephonyMode) "END_SENSITIVITY_LOW" else "END_SENSITIVITY_HIGH"
+                    val silenceMs = if (telephonyMode) {
+                        TELEPHONY_SILENCE_DURATION_MS
+                    } else {
+                        NON_TELEPHONY_SILENCE_DURATION_MS
+                    }
                     JSONObject()
                         .put(
                             "automaticActivityDetection",
                             JSONObject()
                                 .put("disabled", false)
                                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                                .put("prefixPaddingMs", 100)
-                                .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                                .put("silenceDurationMs", 280),
+                                .put("prefixPaddingMs", VAD_PREFIX_PADDING_MS)
+                                .put("endOfSpeechSensitivity", endSensitivity)
+                                .put("silenceDurationMs", silenceMs),
                         )
                         .put("turnCoverage", "TURN_INCLUDES_ONLY_ACTIVITY")
                 },
