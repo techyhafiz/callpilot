@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.ai.AiCallSessionManager
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
+import com.callpilot.phone.extensions.config
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.stt.IndicConformerManager
 import com.callpilot.phone.ai.stt.IndicModelState
@@ -377,6 +378,7 @@ fun PhonexaSettingsScreen(
 
                     SettingsGroupPage.JARVIS_PERSONAS -> {
                         item(key = "jarvis_persona_voice") {
+                            var silentByDefault by remember { mutableStateOf(context.config.silentAiCallsByDefault) }
                             PilotGroup {
                                 PilotRow("Voice", Icons.Outlined.GraphicEq, resolvedVoiceLabel) { showVoicePickerSheet = true }
                                 PilotRow(
@@ -391,7 +393,17 @@ fun PhonexaSettingsScreen(
                                     showAiSetupSheet = true
                                 }
                                 PilotRow("Dictionary", Icons.Outlined.MenuBook, snapshot.aiDictionaryCount.toString(),
-                                    divider = false, action = onOpenAiDictionary)
+                                    divider = true, action = onOpenAiDictionary)
+                                SettingsSwitchRow(
+                                    icon = Icons.Outlined.MicOff,
+                                    title = "Silent AI calls",
+                                    subtitle = "Mute phone speaker/earpiece while Jarvis handles calls",
+                                    checked = silentByDefault,
+                                    onCheckedChange = { enabled ->
+                                        silentByDefault = enabled
+                                        context.config.silentAiCallsByDefault = enabled
+                                    },
+                                )
                             }
                         }
                     }

@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_card_light"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -14,9 +14,9 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="15dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="28dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="@string/app_launcher_name"
             android:scaleType="fitCenter"
             android:src="@drawable/callpilot_logo" />
@@ -29,8 +29,8 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="CallPilot Inbox"
-            android:textColor="#0F172A"
-            android:textSize="14sp"
+            android:textColor="#132629"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
@@ -38,12 +38,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_widget_badge_neutral"
-            android:paddingStart="9dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="3dp"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
             android:text="All clear"
-            android:textColor="#475569"
+            android:textColor="#005B58"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -52,24 +52,24 @@
         android:id="@+id/widget_inbox_empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_widget_item_light"
-        android:padding="10dp"
-        android:text="No pending scheduled AI calls or callbacks right now."
-        android:textColor="#475569"
+        android:padding="12dp"
+        android:text="You're all caught up. No pending callbacks or scheduled AI calls."
+        android:textColor="#54696C"
         android:textSize="12sp" />
 
     <LinearLayout
         android:id="@+id/widget_inbox_row_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_widget_item_light"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="6dp"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <TextView
@@ -78,17 +78,18 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#1D4ED8"
-            android:textSize="11sp"
+            android:textColor="#00494C"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_inbox_row_1_body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#0F172A"
+            android:textColor="#54696C"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -99,10 +100,10 @@
         android:layout_marginTop="6dp"
         android:background="@drawable/bg_widget_item_light"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="6dp"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <TextView
@@ -111,17 +112,18 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#1D4ED8"
-            android:textSize="11sp"
+            android:textColor="#00494C"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_inbox_row_2_body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#0F172A"
+            android:textColor="#54696C"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -132,10 +134,10 @@
         android:layout_marginTop="6dp"
         android:background="@drawable/bg_widget_item_light"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="6dp"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <TextView
@@ -144,17 +146,18 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#1D4ED8"
-            android:textSize="11sp"
+            android:textColor="#00494C"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_inbox_row_3_body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#0F172A"
+            android:textColor="#54696C"
             android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

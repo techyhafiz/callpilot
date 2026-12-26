@@ -144,7 +144,7 @@ data class DialerMainUiState(
     val exactContactTypeLabel: String = "",
     val keypadSuggestions: List<KeypadSuggestion> = emptyList(),
     val ongoingCallSummary: OngoingCallSummary? = null,
-    val assistantMode: AssistantMode = AssistantMode.BUSY,
+    val assistantMode: AssistantMode = AssistantMode.OFF,
     val activeModeExpiresAtMs: Long = 0L,
     val activeModeRevertTo: AssistantMode = AssistantMode.OFF,
     val scheduledModes: List<com.callpilot.phone.ai.ScheduledModeRule> = emptyList(),

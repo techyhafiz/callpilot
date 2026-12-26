@@ -41,14 +41,14 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
         const val EXTRA_MODE = "extra_mode"
 
         private val SELECTED_TEXT_COLOR = Color.parseColor("#FFFFFF")
-        private val UNSELECTED_TEXT_COLOR = Color.parseColor("#1E293B")
+        private val UNSELECTED_TEXT_COLOR = Color.parseColor("#132629")
 
         private val MODE_BUTTONS = listOf(
+            R.id.widget_mode_off to AssistantMode.OFF,
             R.id.widget_mode_busy to AssistantMode.BUSY,
             R.id.widget_mode_drive to AssistantMode.DRIVING,
             R.id.widget_mode_exam to AssistantMode.EXAM,
             R.id.widget_mode_sleep to AssistantMode.SLEEPING,
-            R.id.widget_mode_off to AssistantMode.OFF,
         )
 
         fun updateWidgets(
@@ -60,9 +60,16 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
             val activePersona = AiVaultStore.getActivePersona(context).name.ifBlank { "Jarvis" }
             val currentMode = ModeScheduleManager.resolveAndSyncCurrentMode(context, scheduleAlarms = false)
             val modeState = ModeScheduleManager.state.value
+            val customModeName = AiVaultStore.getActiveCustomMode(context)?.name
 
             for (widgetId in appWidgetIds) {
-                val views = buildRemoteViews(context, activePersona, currentMode, modeState.activeExpiresAtMs)
+                val views = buildRemoteViews(
+                    context = context,
+                    activePersona = activePersona,
+                    currentMode = currentMode,
+                    expiresAtMs = modeState.activeExpiresAtMs,
+                    customModeName = customModeName,
+                )
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
         }
@@ -72,14 +79,17 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
             activePersona: String,
             currentMode: AssistantMode,
             expiresAtMs: Long = 0L,
+            customModeName: String? = null,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_jarvis_control)
-            views.setTextViewText(R.id.widget_jarvis_title, "CallPilot • $activePersona")
+            views.setTextViewText(R.id.widget_jarvis_title, activePersona)
             val nowMs = System.currentTimeMillis()
+            val modeDisplay = customModeName?.takeIf { it.isNotBlank() } ?: currentMode.label
             val badgeText = when {
-                currentMode == AssistantMode.OFF -> "Off"
-                expiresAtMs > nowMs -> "${currentMode.label} • ${ModeScheduleManager.formatRemainingShort(expiresAtMs, nowMs)}"
-                else -> "${currentMode.label} • 3s auto"
+                customModeName.isNullOrBlank() && currentMode == AssistantMode.OFF -> "Off"
+                expiresAtMs > nowMs ->
+                    "$modeDisplay · ${ModeScheduleManager.formatRemainingShort(expiresAtMs, nowMs)}"
+                else -> "$modeDisplay · Auto"
             }
             views.setTextViewText(R.id.widget_jarvis_mode_badge, badgeText)
 

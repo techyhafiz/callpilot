@@ -77,7 +77,7 @@ sealed class SelfCallExternalAction {
 data class AiCallSessionState(
     val mode: AiCallMode = AiCallMode.IDLE,
     val statusText: String = "Standby",
-    val activePreset: AssistantMode = AssistantMode.BUSY,
+    val activePreset: AssistantMode = AssistantMode.OFF,
     val useGroqRescue: Boolean = true,
     val useIndicHindi: Boolean = false,
     val isShizukuReady: Boolean = false,
@@ -1814,6 +1814,7 @@ object AiCallSessionManager {
         }
 
         val isTwoWay = targetMode == AiCallMode.AI_HANDLING
+        val startMutedOnPhone = isTwoWay && appCtx.config.silentAiCallsByDefault
         bridgeStartJob?.cancel()
         activeCallNumber = callerNumber.orEmpty()
         activeCallDirection = if (!outboundObjective.isNullOrBlank()) "outgoing" else "incoming"
@@ -1826,7 +1827,7 @@ object AiCallSessionManager {
                 mode = targetMode,
                 activePreset = preset,
                 isOutboundDialing = isOutboundPrewarm,
-                isCallAudioMutedByUser = false,
+                isCallAudioMutedByUser = startMutedOnPhone,
                 statusText = when {
                     isOutboundPrewarm -> "Dialing — preparing AI connection..."
                     isTwoWay -> "Connecting Call Bridge + Gemini Live..."
@@ -1970,6 +1971,9 @@ object AiCallSessionManager {
                 delay(180L)
                 if (_state.value.mode != AiCallMode.AI_HANDLING) return@launch
                 client.setPhysicalMicMuted(true)
+                if (_state.value.isCallAudioMutedByUser) {
+                    client.setCallAudioMuted(true)
+                }
                 if (!outboundObjective.isNullOrBlank()) {
                     beginOutboundTurnTakingOrFallback(settings, greetingCue)
                 } else {
@@ -2123,6 +2127,12 @@ object AiCallSessionManager {
             )
         }
         val activePersona = resolvedProfile.persona
+        val activeCustomMode = if (!isSelfCall && !isTestBench) {
+            AiVaultStore.getActiveCustomMode(appCtx)
+        } else {
+            null
+        }
+        val effectiveAllowHandoff = (activeCustomMode?.allowHandoff ?: policy.allowHandoff) && !isSelfCall
         val prompt = AiSettingsStore.buildSystemPrompt(
             snapshot = settings,
             modePreset = _state.value.activePreset,
@@ -2138,6 +2148,7 @@ object AiCallSessionManager {
             inferredRegisterHint = resolvedProfile.inferredRegisterHint,
             priorSummaries = resolvedProfile.priorSummaries,
             trainingRules = AiVaultStore.activeTrainingRulesForLiveCalls(appCtx),
+            activeCustomMode = activeCustomMode,
         )
         val resolvedVoiceName = AiVaultStore.effectiveVoiceName(
             context = appCtx,
@@ -2153,7 +2164,7 @@ object AiCallSessionManager {
             voiceName = resolvedVoiceName,
             customVocabulary = activeVocabNames,
             initialTriggerText = initialTriggerText,
-            allowHandoff = policy.allowHandoff && !isSelfCall,
+            allowHandoff = effectiveAllowHandoff,
             manualTurnControl = !useServerTelephonyVad,
             allowOwnerAdminTools = isSelfCall && !isTestBench,
             useTelephony8k = useServerTelephonyVad,

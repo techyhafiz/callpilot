@@ -197,6 +197,8 @@ fun AssistantScreen(
     val chatMessages by AiVaultStore.chatMessages.collectAsStateWithLifecycle()
     val personas by AiVaultStore.personas.collectAsStateWithLifecycle()
     val activePersonaId by AiVaultStore.activePersonaId.collectAsStateWithLifecycle()
+    val customModes by AiVaultStore.customModes.collectAsStateWithLifecycle()
+    val activeCustomModeId by AiVaultStore.activeCustomModeId.collectAsStateWithLifecycle()
     val callerGroups by AiVaultStore.callerGroups.collectAsStateWithLifecycle()
     val callRecords by AiVaultStore.callRecords.collectAsStateWithLifecycle()
     val trainingRules by AiVaultStore.trainingRules.collectAsStateWithLifecycle()
@@ -470,9 +472,12 @@ fun AssistantScreen(
     var showModes by remember { mutableStateOf(false) }
     var showTiming by remember { mutableStateOf(false) }
     var showTones by remember { mutableStateOf(false) }
+    var showCreateCustomMode by remember { mutableStateOf(false) }
     var scheduleLater by remember { mutableStateOf(false) }
     val mode = uiState.assistantMode
-    val showAnsweringMode = uiState.showJarvisModeBar || mode != AssistantMode.OFF
+    val activeCustomMode = customModes.firstOrNull { it.id == activeCustomModeId }
+    val modeDisplayLabel = activeCustomMode?.name ?: mode.label
+    val showAnsweringMode = uiState.showJarvisModeBar || mode != AssistantMode.OFF || activeCustomMode != null
     val expiresAt = maxOf(uiState.activeModeExpiresAtMs, modeSchedState.activeExpiresAtMs)
     val activeVoice = if (activePersona.isLockedDefault) aiSettings.voiceName else activePersona.voiceName
     val activeTone = AiVaultStore.tonePresetFor(activePersona.tonePresetId)
@@ -538,7 +543,7 @@ fun AssistantScreen(
                     showAskAiSheet = true
                 }
                 if (showAnsweringMode) {
-                    PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, mode.label,
+                    PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, modeDisplayLabel,
                         detail = if (expiresAt > System.currentTimeMillis()) "Until ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(expiresAt))}" else null,
                         divider = pendingSchedulesCount > 0) { showModes = true }
                 }
@@ -561,7 +566,7 @@ fun AssistantScreen(
         item("tools") {
             PilotHeading("Manage")
             PilotGroup {
-                if (!showAnsweringMode) PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, mode.label) { showModes = true }
+                if (!showAnsweringMode) PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, modeDisplayLabel) { showModes = true }
                 PilotRow("Teach Jarvis", Icons.Outlined.School) { showTrainingStudioSheet = true }
                 PilotRow("Caller groups", Icons.Outlined.GroupAdd, callerGroups.size.toString()) { showGroupsQuickSheet = true }
                 PilotRow("Connection and audio", Icons.Outlined.Hearing) { showAiSetupSheet = true }
@@ -621,7 +626,7 @@ fun AssistantScreen(
     if (showModes) {
         PilotSheet("Answering mode", { showModes = false }) {
             PilotGroup {
-                ASSISTANT_MODE_CHIPS.sortedBy { it.first != AssistantMode.OFF }.forEach { (choice, label, icon) ->
+                ASSISTANT_MODE_CHIPS.sortedBy { it.first != AssistantMode.OFF }.forEachIndexed { idx, (choice, label, icon) ->
                     val detail = when (choice) {
                         AssistantMode.OFF -> "Jarvis answers only when you ask."
                         AssistantMode.BUSY -> "Takes messages. Only urgent calls reach you."
@@ -630,12 +635,56 @@ fun AssistantScreen(
                         AssistantMode.EXAM -> "No interruptions, even for emergencies."
                         AssistantMode.LECTURE -> "Says you’re in class. Emergencies only."
                     }
-                    PilotRow(label, icon, detail = detail, selected = mode == choice, divider = choice != AssistantMode.LECTURE) {
-                        if (mode != choice) onSelectMode(choice)
+                    val isSelected = activeCustomMode == null && mode == choice
+                    PilotRow(
+                        title = label,
+                        icon = icon,
+                        detail = detail,
+                        selected = isSelected,
+                        divider = idx != ASSISTANT_MODE_CHIPS.lastIndex || customModes.isNotEmpty(),
+                    ) {
+                        AiVaultStore.clearActiveCustomMode(context)
+                        if (mode != choice || activeCustomMode != null) onSelectMode(choice)
                         showModes = false
                         showTiming = choice != AssistantMode.OFF
                     }
                 }
+                customModes.forEachIndexed { idx, cm ->
+                    val isSelected = activeCustomMode?.id == cm.id
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            PilotRow(
+                                title = cm.name,
+                                icon = Icons.Outlined.AutoAwesome,
+                                detail = cm.behaviorDirective,
+                                selected = isSelected,
+                                divider = idx != customModes.lastIndex,
+                            ) {
+                                AiVaultStore.activateCustomMode(context, cm.id)
+                                onSelectMode(AssistantMode.BUSY)
+                                showModes = false
+                                showTiming = true
+                            }
+                        }
+                        IconButton(
+                            onClick = { AiVaultStore.deleteCustomMode(context, cm.id) },
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, "Delete ${cm.name}")
+                        }
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    showModes = false
+                    showCreateCustomMode = true
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                shape = CircleShape,
+            ) {
+                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Create custom mode")
             }
             Text("In an active mode, Jarvis answers after 3 seconds. Caller rules still apply.", style = RelayTextTokens.bodyMd)
             if (expiresAt > System.currentTimeMillis() && mode != AssistantMode.OFF) {
@@ -645,6 +694,85 @@ fun AssistantScreen(
                 }) { Text("Clear timer") }
             }
             TextButton(onClick = { openSchedule(true) }) { Text("Schedule a mode") }
+        }
+    }
+    if (showCreateCustomMode) {
+        PilotSheet("Create custom mode", { showCreateCustomMode = false }) {
+            var modeName by remember { mutableStateOf("") }
+            var directive by remember { mutableStateOf("") }
+            var allowHandoff by remember { mutableStateOf(true) }
+            var selectedToneId by remember { mutableStateOf<String?>(null) }
+            OutlinedTextField(
+                value = modeName,
+                onValueChange = { modeName = it },
+                label = { Text("Mode name") },
+                placeholder = { Text("e.g. Party, Gym, Focus") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = directive,
+                onValueChange = { directive = it },
+                label = { Text("What should Jarvis tell callers?") },
+                placeholder = { Text("e.g. I'm at a party right now and will call back later") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Allow urgent handoffs", style = RelayTextTokens.titleMd, modifier = Modifier.weight(1f))
+                Switch(checked = allowHandoff, onCheckedChange = { allowHandoff = it })
+            }
+            Text(
+                "Optional tone preset",
+                style = RelayTextTokens.labelMd,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = selectedToneId == null,
+                    onClick = { selectedToneId = null },
+                    label = { Text("Default") },
+                )
+                AiVaultStore.TONE_PRESET_CATALOG.forEach { preset ->
+                    FilterChip(
+                        selected = selectedToneId == preset.id,
+                        onClick = { selectedToneId = preset.id },
+                        label = { Text(preset.label) },
+                    )
+                }
+            }
+            Button(
+                enabled = modeName.trim().isNotEmpty(),
+                onClick = {
+                    val created = AiVaultStore.upsertCustomMode(
+                        context = context,
+                        name = modeName.trim(),
+                        behaviorDirective = directive.trim(),
+                        allowHandoff = allowHandoff,
+                        tonePresetId = selectedToneId,
+                        activateNow = true,
+                    )
+                    onSelectMode(AssistantMode.BUSY)
+                    showCreateCustomMode = false
+                    android.widget.Toast.makeText(
+                        context,
+                        "${created.name} mode active",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = CircleShape,
+            ) {
+                Text("Save & activate mode")
+            }
         }
     }
     if (showTiming) {

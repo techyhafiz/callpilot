@@ -246,6 +246,17 @@ data class AiTonePreset(
     val sampleDialogue: String,
 )
 
+data class AiCustomMode(
+    val id: String,
+    val name: String,
+    val behaviorDirective: String,
+    val greetingHint: String = "",
+    val allowHandoff: Boolean = true,
+    val autoAnswerAfter3s: Boolean = true,
+    val tonePresetId: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
 data class AiPersonaProfile(
     val id: String,
     val name: String,
@@ -614,6 +625,8 @@ object AiVaultStore {
     private const val KEY_DEFAULT_LANGUAGE = "vault_default_language_v1"
     private const val KEY_DEFAULT_JARVIS_VOICE = "vault_default_jarvis_voice_v1"
     private const val KEY_DEFAULT_JARVIS_TONE_PRESET = "vault_default_jarvis_tone_preset_v1"
+    private const val KEY_CUSTOM_MODES = "vault_custom_modes_v1"
+    private const val KEY_ACTIVE_CUSTOM_MODE_ID = "vault_active_custom_mode_id_v1"
     private const val KEY_CALLER_GROUPS = "vault_caller_groups_v1"
     private const val KEY_CONTACT_OVERRIDES = "vault_contact_overrides_v1"
     private const val KEY_TRAINING_RULES = "vault_training_rules_v1"
@@ -645,6 +658,12 @@ object AiVaultStore {
 
     private val _activePersonaId = MutableStateFlow(DEFAULT_JARVIS_PERSONA_ID)
     val activePersonaId: StateFlow<String> = _activePersonaId.asStateFlow()
+
+    private val _customModes = MutableStateFlow<List<AiCustomMode>>(emptyList())
+    val customModes: StateFlow<List<AiCustomMode>> = _customModes.asStateFlow()
+
+    private val _activeCustomModeId = MutableStateFlow("")
+    val activeCustomModeId: StateFlow<String> = _activeCustomModeId.asStateFlow()
 
     private val _callerGroups = MutableStateFlow<List<AiCallerGroup>>(listOf(DEFAULT_UNKNOWN_GROUP))
     val callerGroups: StateFlow<List<AiCallerGroup>> = _callerGroups.asStateFlow()
@@ -696,6 +715,9 @@ object AiVaultStore {
             _personas.value = ensureDefaultPersonaPresent(loadedPersonas, language, defaultToneId)
             val storedActive = p.getString(KEY_ACTIVE_PERSONA_ID, DEFAULT_JARVIS_PERSONA_ID).orEmpty()
             _activePersonaId.value = _personas.value.firstOrNull { it.id == storedActive }?.id ?: DEFAULT_JARVIS_PERSONA_ID
+            _customModes.value = loadCustomModesInternal(p)
+            val storedCustomModeId = p.getString(KEY_ACTIVE_CUSTOM_MODE_ID, "").orEmpty()
+            _activeCustomModeId.value = _customModes.value.firstOrNull { it.id == storedCustomModeId }?.id.orEmpty()
             _callerGroups.value = ensureBuiltInUnknownGroup(loadCallerGroupsInternal(p))
             _contactOverrides.value = loadContactOverridesInternal(p)
             _trainingRules.value = loadTrainingRulesInternal(p)
@@ -722,6 +744,8 @@ object AiVaultStore {
             _chatMessages.value = emptyList()
             _personas.value = listOf(DEFAULT_JARVIS_PERSONA)
             _activePersonaId.value = DEFAULT_JARVIS_PERSONA_ID
+            _customModes.value = emptyList()
+            _activeCustomModeId.value = ""
             _callerGroups.value = listOf(DEFAULT_UNKNOWN_GROUP)
             _contactOverrides.value = emptyList()
             _trainingRules.value = emptyList()
@@ -746,6 +770,143 @@ object AiVaultStore {
     }
 
     fun getLastListedContacts(): List<ListedContactCandidate> = lastListedContactsCache
+
+    // -------------------------------------------------------------------------
+    // Custom Answering Modes (User-created via UI or Jarvis)
+    // -------------------------------------------------------------------------
+
+    fun getActiveCustomMode(context: Context): AiCustomMode? {
+        ensureLoaded(context)
+        val activeId = _activeCustomModeId.value
+        if (activeId.isEmpty()) return null
+        return _customModes.value.firstOrNull { it.id == activeId }
+    }
+
+    fun upsertCustomMode(
+        context: Context,
+        name: String,
+        behaviorDirective: String,
+        greetingHint: String = "",
+        allowHandoff: Boolean = true,
+        autoAnswerAfter3s: Boolean = true,
+        tonePresetId: String? = null,
+        activateNow: Boolean = false,
+        explicitId: String? = null,
+    ): AiCustomMode {
+        ensureLoaded(context)
+        val cleanName = name.trim().ifEmpty { "Custom Mode" }
+        val cleanDirective = behaviorDirective.trim().ifEmpty {
+            "Let callers know {owner} is currently in $cleanName mode and handle the call naturally."
+        }
+        val cleanId = explicitId?.takeIf { it.isNotBlank() }
+            ?: _customModes.value.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }?.id
+            ?: "mode_${cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { nextId().toString() }}"
+        val mode = AiCustomMode(
+            id = cleanId,
+            name = cleanName,
+            behaviorDirective = cleanDirective,
+            greetingHint = greetingHint.trim(),
+            allowHandoff = allowHandoff,
+            autoAnswerAfter3s = autoAnswerAfter3s,
+            tonePresetId = findTonePreset(tonePresetId)?.id,
+        )
+        synchronized(lock) {
+            val next = _customModes.value.filterNot { it.id == mode.id } + mode
+            _customModes.value = next
+            persistCustomModes(prefs(context), next)
+        }
+        if (activateNow) {
+            activateCustomMode(context, mode.id)
+        }
+        return mode
+    }
+
+    fun activateCustomMode(context: Context, idOrName: String): AiCustomMode? {
+        ensureLoaded(context)
+        val q = idOrName.trim()
+        val target = _customModes.value.firstOrNull {
+            it.id.equals(q, ignoreCase = true) || it.name.equals(q, ignoreCase = true)
+        } ?: return null
+        synchronized(lock) {
+            _activeCustomModeId.value = target.id
+            prefs(context).edit().putString(KEY_ACTIVE_CUSTOM_MODE_ID, target.id).apply()
+        }
+        ModeScheduleManager.activateMode(context, AssistantMode.BUSY, clearCustomMode = false)
+        com.callpilot.phone.widgets.CallPilotWidgetUpdater.refreshAll(context)
+        return target
+    }
+
+    fun clearActiveCustomMode(context: Context) {
+        ensureLoaded(context)
+        if (_activeCustomModeId.value.isEmpty()) return
+        synchronized(lock) {
+            _activeCustomModeId.value = ""
+            prefs(context).edit().remove(KEY_ACTIVE_CUSTOM_MODE_ID).apply()
+        }
+    }
+
+    fun deleteCustomMode(context: Context, idOrName: String): Boolean {
+        ensureLoaded(context)
+        val q = idOrName.trim()
+        val target = _customModes.value.firstOrNull {
+            it.id.equals(q, ignoreCase = true) || it.name.equals(q, ignoreCase = true)
+        } ?: return false
+        synchronized(lock) {
+            val next = _customModes.value.filterNot { it.id == target.id }
+            _customModes.value = next
+            persistCustomModes(prefs(context), next)
+            if (_activeCustomModeId.value == target.id) {
+                _activeCustomModeId.value = ""
+                prefs(context).edit().remove(KEY_ACTIVE_CUSTOM_MODE_ID).apply()
+            }
+        }
+        return true
+    }
+
+    private fun persistCustomModes(p: SharedPreferences, list: List<AiCustomMode>) {
+        val arr = JSONArray()
+        for (m in list) {
+            val o = JSONObject()
+                .put("id", m.id)
+                .put("name", m.name)
+                .put("behaviorDirective", m.behaviorDirective)
+                .put("greetingHint", m.greetingHint)
+                .put("allowHandoff", m.allowHandoff)
+                .put("autoAnswerAfter3s", m.autoAnswerAfter3s)
+                .put("createdAtMs", m.createdAtMs)
+            m.tonePresetId?.let { o.put("tonePresetId", it) }
+            arr.put(o)
+        }
+        p.edit().putString(KEY_CUSTOM_MODES, encryptString(arr.toString())).apply()
+    }
+
+    private fun loadCustomModesInternal(p: SharedPreferences): List<AiCustomMode> {
+        val raw = decryptString(p.getString(KEY_CUSTOM_MODES, null)) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val name = o.optString("name", "").trim()
+                    val dir = o.optString("behaviorDirective", "").trim()
+                    if (id.isEmpty() || name.isEmpty() || dir.isEmpty()) continue
+                    add(
+                        AiCustomMode(
+                            id = id,
+                            name = name,
+                            behaviorDirective = dir,
+                            greetingHint = o.optString("greetingHint", ""),
+                            allowHandoff = o.optBoolean("allowHandoff", true),
+                            autoAnswerAfter3s = o.optBoolean("autoAnswerAfter3s", true),
+                            tonePresetId = o.optString("tonePresetId", "").takeIf { it.isNotBlank() },
+                            createdAtMs = o.optLong("createdAtMs", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 
     // -------------------------------------------------------------------------
     // Persona Library (Default Jarvis Locked + Custom Multi-Persona Support)

@@ -519,4 +519,67 @@ class PersonaAndEtiquetteTest {
         assertEquals("friendly", ctAct.tonePresetId)
         assertEquals("Puck", ctAct.voiceName)
     }
+
+    @Test
+    fun defaultInstallModeIsOffAndCustomModesSupportCreateActivatePromptAndDelete() {
+        // 1. Fresh install default mode is OFF (not BUSY)
+        ModeScheduleManager.resetForTest(app)
+        assertEquals(AssistantMode.OFF, ModeScheduleManager.state.value.activeMode)
+
+        // 2. Create and activate custom mode
+        val party = AiVaultStore.upsertCustomMode(
+            context = app,
+            name = "Party",
+            behaviorDirective = "Tell callers {owner} is at a party for the evening.",
+            allowHandoff = false,
+            tonePresetId = "friendly",
+            activateNow = true,
+        )
+        assertEquals(party.id, AiVaultStore.getActiveCustomMode(app)?.id)
+        assertEquals(AssistantMode.BUSY, ModeScheduleManager.state.value.activeMode)
+
+        // 3. Custom mode overrides prompt mode label, directive, and tone preset
+        val prompt = AiSettingsStore.buildSystemPrompt(
+            snapshot = AiSettingsSnapshot(ownerName = "Hafiz"),
+            modePreset = AssistantMode.BUSY,
+            callerName = "Friend",
+            callerNumber = "+919876543210",
+            outboundObjective = null,
+            activeCustomMode = party,
+        )
+        assertTrue(prompt.contains("Active mode: Party"))
+        assertTrue(prompt.contains("Hafiz is at a party for the evening"))
+        assertTrue(prompt.contains("Tone preset (Friendly)"))
+
+        // 4. Switching to a built-in mode clears the active custom mode
+        ModeScheduleManager.activateMode(app, AssistantMode.OFF)
+        assertNull(AiVaultStore.getActiveCustomMode(app))
+
+        // 5. CREATE_CUSTOM_MODE parses cleanly from Jarvis JSON output
+        val json = """
+            {
+              "reply": "Created Gym mode.",
+              "actions": [
+                {
+                  "type": "CREATE_CUSTOM_MODE",
+                  "name": "Gym",
+                  "behaviorDirective": "Say I am working out and will call back in an hour.",
+                  "allowHandoff": true,
+                  "tonePreset": "concise",
+                  "activateNow": true
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = AiCommandAndSummaryClient.parseCommandJson(json, 1_760_000_000_000L)
+        assertNotNull(parsed)
+        val createAct = parsed!!.actions[0] as AiCommandAndSummaryClient.ParsedAction.CreateCustomMode
+        assertEquals("Gym", createAct.name)
+        assertEquals("concise", createAct.tonePresetId)
+        assertTrue(createAct.activateNow)
+
+        // 6. Deleting custom mode clears it cleanly
+        assertTrue(AiVaultStore.deleteCustomMode(app, party.id))
+        assertTrue(AiVaultStore.customModes.value.none { it.id == party.id })
+    }
 }

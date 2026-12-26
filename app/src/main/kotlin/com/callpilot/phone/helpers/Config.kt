@@ -183,8 +183,16 @@ class Config(context: Context) : BaseConfig(context) {
         set(value) = prefs.edit().putBoolean("phonexa_perms_requested_once", value).apply()
 
     var assistantModeName: String
-        get() = prefs.getString("phonexa_assistant_mode", "BUSY") ?: "BUSY"
+        get() = prefs.getString("phonexa_assistant_mode", "OFF") ?: "OFF"
         set(value) = prefs.edit().putString("phonexa_assistant_mode", value).apply()
+
+    var activeCustomModeId: String
+        get() = prefs.getString("callpilot_active_custom_mode_id", "") ?: ""
+        set(value) = prefs.edit().putString("callpilot_active_custom_mode_id", value).apply()
+
+    var silentAiCallsByDefault: Boolean
+        get() = prefs.getBoolean("callpilot_silent_ai_calls_by_default", false)
+        set(value) = prefs.edit().putBoolean("callpilot_silent_ai_calls_by_default", value).apply()
 
     var activeModeExpiresAtMs: Long
         get() = prefs.getLong("callpilot_active_mode_expires_at_ms", 0L)

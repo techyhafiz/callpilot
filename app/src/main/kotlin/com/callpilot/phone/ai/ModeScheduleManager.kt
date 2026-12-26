@@ -27,7 +27,7 @@ data class ScheduledModeRule(
 )
 
 data class ModeScheduleState(
-    val activeMode: AssistantMode = AssistantMode.BUSY,
+    val activeMode: AssistantMode = AssistantMode.OFF,
     val activeExpiresAtMs: Long = 0L,
     val activeRevertTo: AssistantMode = AssistantMode.OFF,
     val scheduledModes: List<ScheduledModeRule> = emptyList(),
@@ -55,7 +55,7 @@ object ModeScheduleManager {
             if (!loaded) {
                 val cfg = context.applicationContext.config
                 val mode = runCatching { AssistantMode.valueOf(cfg.assistantModeName) }
-                    .getOrDefault(AssistantMode.BUSY)
+                    .getOrDefault(AssistantMode.OFF)
                 val revert = runCatching { AssistantMode.valueOf(cfg.activeModeRevertToName) }
                     .getOrDefault(AssistantMode.OFF)
                 val expiresAt = cfg.activeModeExpiresAtMs
@@ -142,8 +142,12 @@ object ModeScheduleManager {
         explicitExpiresAtMs: Long? = null,
         revertTo: AssistantMode = AssistantMode.OFF,
         nowMs: Long = System.currentTimeMillis(),
+        clearCustomMode: Boolean = true,
     ): ModeScheduleState {
         val appCtx = context.applicationContext
+        if (clearCustomMode) {
+            AiVaultStore.clearActiveCustomMode(appCtx)
+        }
         val cleanRevert = if (revertTo == mode) AssistantMode.OFF else revertTo
         val expiresAt = when {
             mode == AssistantMode.OFF -> 0L
@@ -274,7 +278,7 @@ object ModeScheduleManager {
         synchronized(lock) {
             loaded = true
             val reset = ModeScheduleState(
-                activeMode = AssistantMode.BUSY,
+                activeMode = AssistantMode.OFF,
                 activeExpiresAtMs = 0L,
                 activeRevertTo = AssistantMode.OFF,
                 scheduledModes = emptyList(),

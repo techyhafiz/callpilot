@@ -157,10 +157,16 @@ fun PhonexaSetupWizardSheetContent(
     val groups by AiVaultStore.callerGroups.collectAsState()
     val templates = AiVaultStore.COMMON_GROUP_TEMPLATES
     val priority = remember { mutableStateMapOf<String, Boolean>() }
+    val selectedGroupsToCreate = remember { mutableStateMapOf<String, Boolean>() }
+    val customGroupNames = remember { mutableStateListOf<String>() }
+    var newGroupNameInput by remember { mutableStateOf("") }
     val assignments = remember { mutableStateMapOf<String, List<Contact>>() }
-    var assignmentGroup by rememberSaveable { mutableStateOf("College") }
+    var assignmentGroup by rememberSaveable { mutableStateOf("") }
     var includeCommon by rememberSaveable { mutableStateOf(true) }
     var formalFaculty by rememberSaveable { mutableStateOf(true) }
+    val wizardGroups = (groups.filterNot { it.isBuiltInUnknown }.map { it.name } +
+        customGroupNames +
+        selectedGroupsToCreate.filterValues { it }.keys).distinct()
     LaunchedEffect(Unit) { AiVaultStore.ensureLoaded(context) }
 
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -236,13 +242,44 @@ fun PhonexaSetupWizardSheetContent(
                     AiVaultStore.updateActivePersonaVoice(context, voice)
                     AiVaultStore.updateActivePersonaTonePreset(context, tonePresetId)
                     AiVaultStore.updateActivePersonaLanguage(context, language)
-                    val missing = templates.filter { tpl -> groups.none { it.name.equals(tpl.name, true) } }
-                        .map { it.name }.toSet()
-                    AiVaultStore.importGroupTemplates(context, missing, familyRingInBusy = rules["Family"] ?: true,
-                        facultiesFormalEnglish = formalFaculty)
+                    val chosenTemplateNames = selectedGroupsToCreate.filterValues { it }.keys
+                        .filter { chosenName -> groups.none { it.name.equals(chosenName, true) } }
+                        .toSet()
+                    if (chosenTemplateNames.isNotEmpty()) {
+                        AiVaultStore.importGroupTemplates(
+                            context,
+                            chosenTemplateNames,
+                            familyRingInBusy = rules["Family"] ?: true,
+                            facultiesFormalEnglish = formalFaculty,
+                        )
+                    }
+                    customGroupNames.forEach { customName ->
+                        val clean = customName.trim()
+                        if (clean.isNotEmpty() && groups.none { it.name.equals(clean, true) }) {
+                            val busyAct = if (rules[clean] == true) {
+                                GroupCallAction.RING_DIRECTLY
+                            } else {
+                                GroupCallAction.SCREEN_FIRST
+                            }
+                            AiVaultStore.upsertCallerGroup(
+                                context,
+                                clean,
+                                modePolicies = mapOf(AssistantMode.BUSY to busyAct),
+                            )
+                        }
+                    }
                     rules.forEach { (name, ring) ->
-                        val action = if (ring) GroupCallAction.RING_DIRECTLY else GroupCallAction.SCREEN_FIRST
-                        AiVaultStore.upsertCallerGroup(context, name, modePolicies = mapOf(AssistantMode.BUSY to action))
+                        val existsOrCreated = groups.any { it.name.equals(name, true) } ||
+                            name in chosenTemplateNames ||
+                            customGroupNames.any { it.equals(name, true) }
+                        if (existsOrCreated) {
+                            val action = if (ring) GroupCallAction.RING_DIRECTLY else GroupCallAction.SCREEN_FIRST
+                            AiVaultStore.upsertCallerGroup(
+                                context,
+                                name,
+                                modePolicies = mapOf(AssistantMode.BUSY to action),
+                            )
+                        }
                     }
                     assignmentsToSave.forEach { (name, selected) ->
                         val members = selected.mapNotNull { c ->
@@ -338,23 +375,105 @@ fun PhonexaSetupWizardSheetContent(
                     }
                 }
                 else -> {
-                    Icon(Icons.Outlined.Groups, null, Modifier.size(68.dp).background(MaterialTheme.colorScheme.secondaryContainer,
-                        CircleShape).padding(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    SetupTitle("Who can reach you?", "Let these groups ring you directly in Busy mode. Individual caller rules take priority.")
-                    PilotGroup {
-                        templates.forEach { template ->
-                            val saved = groups.firstOrNull { it.name == template.name } ?: template
-                            val checked = priority[template.name] ?: (saved.modePolicies[AssistantMode.BUSY] == GroupCallAction.RING_DIRECTLY)
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(template.name, Modifier.weight(1f), style = RelayTextTokens.titleMd)
-                                Switch(checked = checked, onCheckedChange = { priority[template.name] = it }, enabled = !saving,
-                                    modifier = Modifier.semantics { contentDescription = "Let ${template.name} ring in Busy mode" })
+                    Icon(
+                        Icons.Outlined.Groups,
+                        null,
+                        Modifier.size(68.dp).background(
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            CircleShape,
+                        ).padding(14.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    SetupTitle(
+                        "Create caller groups",
+                        "Groups are optional — none are added by default. Create your own or pick suggestions below.",
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = newGroupNameInput,
+                            onValueChange = { newGroupNameInput = it },
+                            placeholder = { Text("e.g. Family, Clients, Gym") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            enabled = newGroupNameInput.trim().isNotEmpty(),
+                            onClick = {
+                                val clean = newGroupNameInput.trim()
+                                if (wizardGroups.none { it.equals(clean, ignoreCase = true) }) {
+                                    customGroupNames.add(clean)
+                                    priority[clean] = false
+                                    if (assignmentGroup.isBlank()) assignmentGroup = clean
+                                }
+                                newGroupNameInput = ""
+                            },
+                            shape = CircleShape,
+                        ) { Text("Add") }
+                    }
+                    PilotHeading("Quick suggestions (optional)")
+                    RelayFlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalSpacing = 6.dp,
+                        verticalSpacing = 6.dp,
+                    ) {
+                        templates.forEach { tpl ->
+                            val active = selectedGroupsToCreate[tpl.name] == true ||
+                                groups.any { it.name.equals(tpl.name, true) }
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    val next = !active
+                                    selectedGroupsToCreate[tpl.name] = next
+                                    if (next && assignmentGroup.isBlank()) assignmentGroup = tpl.name
+                                },
+                                label = { Text(tpl.name) },
+                            )
+                        }
+                    }
+                    if (wizardGroups.isNotEmpty()) {
+                        PilotGroup {
+                            wizardGroups.forEach { gName ->
+                                val saved = groups.firstOrNull { it.name.equals(gName, true) }
+                                val checked = priority[gName]
+                                    ?: (saved?.modePolicies?.get(AssistantMode.BUSY) == GroupCallAction.RING_DIRECTLY)
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(gName, Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                                    Switch(
+                                        checked = checked,
+                                        onCheckedChange = { priority[gName] = it },
+                                        enabled = !saving,
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "Let $gName ring in Busy mode"
+                                        },
+                                    )
+                                }
+                            }
+                            PilotRow(
+                                "Choose contacts",
+                                Icons.Outlined.PersonAdd,
+                                assignments.values.sumOf { it.size }.toString(),
+                                divider = false,
+                            ) {
+                                if (assignmentGroup.isBlank()) assignmentGroup = wizardGroups.first()
+                                sheet = "people"
                             }
                         }
-                        PilotRow("Choose contacts", Icons.Outlined.PersonAdd, assignments.values.sumOf { it.size }.toString(),
-                            divider = false) { sheet = "people" }
+                    } else {
+                        Text(
+                            "No groups added yet. You can also create groups anytime in Contacts.",
+                            style = RelayTextTokens.bodySm,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     }
-                    if (groups.none { it.name == "Faculties" }) {
+                    if (wizardGroups.any { it.equals("Faculties", true) }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(formalFaculty, { formalFaculty = it })
                             Text("Use formal English with faculty", style = RelayTextTokens.bodyMd)
@@ -466,9 +585,10 @@ fun PhonexaSetupWizardSheetContent(
         }
         "people" -> PilotSheet("Choose contacts", close) {
             var query by remember { mutableStateOf("") }
+            val pickableGroups = wizardGroups
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                templates.forEach { template ->
-                    FilterChip(assignmentGroup == template.name, { assignmentGroup = template.name }, { Text(template.name) })
+                pickableGroups.forEach { gName ->
+                    FilterChip(assignmentGroup == gName, { assignmentGroup = gName }, { Text(gName) })
                 }
             }
             RelaySearchBar(query, { query = it }, placeholder = "Search contacts")

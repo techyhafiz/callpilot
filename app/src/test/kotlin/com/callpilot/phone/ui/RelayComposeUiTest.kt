@@ -537,7 +537,6 @@ class RelayComposeUiTest {
         var trainingOpened = 0
         var sentChat = ""
 
-        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             RelayTheme {
                 AiHandlingCallView(
@@ -576,28 +575,30 @@ class RelayComposeUiTest {
                 )
             }
         }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         // Purpose of Self Call changed: NO Whisper UI or stealth whisper chips
         composeRule.onNodeWithText("Guide Jarvis privately").assertDoesNotExist()
         composeRule.onNodeWithText("Take a message").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Calm").assertIsDisplayed()
-        composeRule.onNodeWithText("Grant All Permissions (3)").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithText("Train").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Calm", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Allow (3)").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Self Call options").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Train Jarvis").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Message Jarvis").assertIsDisplayed()
         composeRule.onNodeWithText("Daily briefing").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Mute").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Speaker").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithText("End Call").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("End Call").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
         assertEquals(1, permsRequested)
         assertEquals(1, trainingOpened)
@@ -1404,7 +1405,12 @@ class RelayComposeUiTest {
             composeRule.onNodeWithText("Set up later").performClick()
             composeRule.onNodeWithText("Personality").assertIsDisplayed()
             composeRule.onNodeWithText("Continue").performClick()
-            composeRule.onNodeWithText("Who can reach you?").assertIsDisplayed()
+            composeRule.onNodeWithText("Create caller groups").assertIsDisplayed()
+            composeRule.onNodeWithText("No groups added yet. You can also create groups anytime in Contacts.")
+                .assertIsDisplayed()
+            // Opt-in to College only — other templates must NOT be auto-created
+            composeRule.onNodeWithText("College").performScrollTo().performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithText("Choose contacts").performScrollTo().performClick()
             composeRule.onNodeWithText("Ada Lovelace").performClick()
             composeRule.onNodeWithText("Done").performClick()
@@ -1415,6 +1421,8 @@ class RelayComposeUiTest {
             val college = AiVaultStore.callerGroups.value.firstOrNull { it.name == "College" }
             assertTrue(college != null)
             assertTrue(college!!.memberNames.contains("Ada Lovelace"))
+            assertTrue(AiVaultStore.callerGroups.value.none { it.name == "Family" })
+            assertTrue(AiVaultStore.callerGroups.value.none { it.name == "Work" })
         } finally {
             AiVaultStore.deleteCallerGroup(app, "College")
             AiVaultStore.deleteCallerGroup(app, "Family")

@@ -162,6 +162,7 @@ fun AiHandlingCallView(
     var chatDraft by remember { mutableStateOf("") }
     var slashMenuOpen by remember { mutableStateOf(false) }
     var showEngineToggles by remember { mutableStateOf(false) }
+    var showSelfCallOptions by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val ownerFirst = remember(ctx) {
         AiSettingsStore.extractFirstName(AiSettingsStore.ensureLoaded(ctx).ownerName) ?: "the owner"
@@ -224,49 +225,29 @@ fun AiHandlingCallView(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .callPilotBackground()
                     .relayTopBarInsets()
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-        // Header: Caller identity, status pill, live timer, and mic-mute status
-        Surface(
-            color = RelayTheme.colors.surfaceContainerLowest,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = RelayDimens.pageMargin, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+                // Clean CallPilot-styled header matching JarvisPhoneCall & AssistantScreen
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (isSelfCall && onExitSelfCall != null) {
-                        Surface(
-                            onClick = onExitSelfCall,
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "End Self Call",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                    if (onExitSelfCall != null) {
+                        IconButton(onClick = onExitSelfCall) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "End Self Call",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
-                    RelayAvatar(
-                        photoUri = participant.photoUri,
-                        name = participant.displayName,
-                        size = 46.dp,
-                    )
+                    JarvisOrb(34.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = participant.displayName,
@@ -275,238 +256,153 @@ fun AiHandlingCallView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val subtitle = buildString {
+                            append(voiceDisplayName)
+                            append(" · ")
+                            append(durationText)
+                            if (isMicMuted) append(" · Muted")
+                        }
                         Text(
-                            text = "${participant.phoneNumber} • $durationText",
-                            style = RelayTextTokens.monoSm,
+                            text = subtitle,
+                            style = RelayTextTokens.bodySm,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (aiState.isMicMutedByAi || (isSelfCall && isMicMuted)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MicOff,
-                                    contentDescription = if (isSelfCall) "Your microphone is muted" else "Your mic muted while AI talks",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "Mic muted",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Live status + Permissions / Training (Self Call) + collapsible Engines toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = RelayTheme.colors.successContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(RelayTheme.colors.success),
-                            )
-                            Text(
-                                text = aiState.statusText,
-                                style = RelayTextTokens.labelSm,
-                                color = RelayTheme.colors.onSuccessContainer,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (isSelfCall) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = voiceDisplayName,
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
+                    if (selfCallMissingPermissionsCount > 0) {
                         Surface(
                             onClick = onRequestAllPermissions,
                             shape = CircleShape,
-                            color = if (selfCallMissingPermissionsCount > 0) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                RelayTheme.colors.successContainer
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (selfCallMissingPermissionsCount > 0) {
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                                } else {
-                                    RelayTheme.colors.success.copy(alpha = 0.35f)
-                                },
-                            ),
+                            color = MaterialTheme.colorScheme.errorContainer,
                         ) {
-                            Row(
+                            Text(
+                                text = "Allow ($selfCallMissingPermissionsCount)",
+                                style = RelayTextTokens.labelSm,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (selfCallMissingPermissionsCount > 0) {
-                                        Icons.Outlined.Shield
-                                    } else {
-                                        Icons.Outlined.CheckCircleOutline
-                                    },
-                                    contentDescription = null,
-                                    tint = if (selfCallMissingPermissionsCount > 0) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        RelayTheme.colors.onSuccessContainer
-                                    },
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = if (selfCallMissingPermissionsCount > 0) {
-                                        "Grant All Permissions ($selfCallMissingPermissionsCount)"
-                                    } else {
-                                        "All Permissions Ready"
-                                    },
-                                    style = RelayTextTokens.labelSm,
-                                    color = if (selfCallMissingPermissionsCount > 0) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        RelayTheme.colors.onSuccessContainer
-                                    },
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = onOpenTraining,
-                            shape = CircleShape,
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Psychology,
-                                    contentDescription = "Train Jarvis",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = "Train",
-                                    style = RelayTextTokens.labelSm,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                )
-                            }
+                            )
                         }
                     }
-                    val indicReady = indicState is IndicModelState.Ready
-                    val anyEngineActive = aiState.useGroqRescue || (aiState.useIndicHindi && indicReady)
-                    LiveEngineToggleChip(
-                        label = "Engines",
-                        enabled = showEngineToggles || anyEngineActive,
-                        onClick = { showEngineToggles = !showEngineToggles },
+                    IconButton(onClick = { showSelfCallOptions = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreHoriz,
+                            contentDescription = "Self Call options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                // Live status card matching JarvisPhoneCall
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (aiState.errorBanner == null) {
+                                    RelayTheme.colors.success
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                            ),
+                    )
+                    Text(
+                        text = aiState.errorBanner ?: aiState.statusText,
+                        style = RelayTextTokens.titleMd,
+                        color = if (aiState.errorBanner == null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
-                if (showEngineToggles) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LiveEngineToggleChip(
-                            label = "Groq",
-                            enabled = aiState.useGroqRescue,
-                            onClick = { onToggleGroqRescue(!aiState.useGroqRescue) },
-                        )
-                        IndicEngineChip(
-                            indicState = indicState,
-                            useIndicHindi = aiState.useIndicHindi,
-                            readyLabel = "Indic-HI",
-                            installLabel = "Get Indic-HI",
-                            onToggleIndicHindi = onToggleIndicHindi,
-                            onStartDownload = { IndicConformerManager.startDownload(ctx) },
-                        )
+                if (showSelfCallOptions) {
+                    PilotSheet("Self Call options", { showSelfCallOptions = false }) {
+                        PilotGroup {
+                            PilotRow(
+                                title = if (selfCallMissingPermissionsCount > 0) {
+                                    "Grant permissions ($selfCallMissingPermissionsCount missing)"
+                                } else {
+                                    "Permissions ready"
+                                },
+                                icon = if (selfCallMissingPermissionsCount > 0) {
+                                    Icons.Outlined.Shield
+                                } else {
+                                    Icons.Outlined.CheckCircleOutline
+                                },
+                            ) {
+                                showSelfCallOptions = false
+                                onRequestAllPermissions()
+                            }
+                            PilotRow(
+                                title = "Train $assistantName",
+                                icon = Icons.Outlined.Psychology,
+                                divider = false,
+                            ) {
+                                showSelfCallOptions = false
+                                onOpenTraining()
+                            }
+                        }
+                        PilotHeading("Speech engines")
+                        RelayFlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalSpacing = 8.dp,
+                            verticalSpacing = 8.dp,
+                        ) {
+                            LiveEngineToggleChip(
+                                label = "Groq",
+                                enabled = aiState.useGroqRescue,
+                                onClick = { onToggleGroqRescue(!aiState.useGroqRescue) },
+                            )
+                            IndicEngineChip(
+                                indicState = indicState,
+                                useIndicHindi = aiState.useIndicHindi,
+                                readyLabel = "Indic-HI",
+                                installLabel = "Get Indic-HI",
+                                onToggleIndicHindi = onToggleIndicHindi,
+                                onStartDownload = { IndicConformerManager.startDownload(ctx) },
+                            )
+                        }
                     }
                 }
 
-                aiState.errorBanner?.let { err ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = err,
-                            style = RelayTextTokens.bodySm,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
-        }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-        // Unified Live Feed (Voice + Agent Chat & Rich Cards in Self Call; Caller Transcript in Screening)
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+                // Unified Live Feed (Voice + Agent Chat & Rich Cards in Self Call)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
             if (isSelfCall) {
                 if (mergedSelfCallFeed.isEmpty()) {
                     item(key = "self_call_welcome") {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.White,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    text = "Talk naturally with $assistantName OR type commands below — live voice, call logs, contacts, messaging & training all work together.",
-                                    style = RelayTextTokens.bodyMd,
+                                    text = "Talk naturally with $assistantName or type a command below.",
+                                    style = RelayTextTokens.bodyLg,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 val starterChunks = remember {
@@ -526,14 +422,13 @@ fun AiHandlingCallView(
                                             Surface(
                                                 onClick = { onSendSelfCallChat(prompt) },
                                                 shape = RoundedCornerShape(14.dp),
-                                                color = RelayTheme.colors.surfaceContainerLowest,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                                color = RelayTheme.colors.surfaceContainerLow,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .defaultMinSize(minHeight = 44.dp),
                                             ) {
                                                 Box(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                                     contentAlignment = Alignment.CenterStart,
                                                 ) {
                                                     Text(
@@ -618,15 +513,16 @@ fun AiHandlingCallView(
             )
         }
 
-        // Bottom Area: Self Call = Live Chat + Voice Controls (NO Whisper); Screening = Private Whisper + Take Over
+        // Bottom Area: Self Call = Live Chat + Voice Controls matching JarvisPhoneCall
         Surface(
-            color = RelayTheme.colors.surfaceContainerLowest,
+            color = Color.White.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = RelayDimens.pageMargin, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (isSelfCall) {
@@ -654,29 +550,36 @@ fun AiHandlingCallView(
                     )
                 }
 
-                // Take Over Call / Self-Call Controls + End Call
                 if (isSelfCall) {
-                    com.callpilot.phone.ui.components.RelayAdaptiveButtonRow(
-                        horizontalSpacing = 8.dp,
-                        verticalSpacing = 8.dp,
-                        equalizeWhenSingleRow = false,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button(
+                        FilledTonalButton(
                             onClick = onToggleMicMute,
                             shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isMicMuted) MaterialTheme.colorScheme.secondaryContainer else RelayTheme.colors.surfaceContainerLow,
-                                contentColor = if (isMicMuted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isMicMuted) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    RelayTheme.colors.surfaceContainerLow
+                                },
+                                contentColor = if (isMicMuted) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                             ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                         ) {
                             Icon(
                                 imageVector = if (isMicMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isMicMuted) "Muted" else "Mute",
                                 style = RelayTextTokens.labelLg,
@@ -684,22 +587,34 @@ fun AiHandlingCallView(
                                 softWrap = false,
                             )
                         }
-                        Button(
+                        FilledTonalButton(
                             onClick = onToggleSpeaker,
                             shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSpeakerOn) MaterialTheme.colorScheme.primary else RelayTheme.colors.surfaceContainerLow,
-                                contentColor = if (isSpeakerOn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isSpeakerOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    RelayTheme.colors.surfaceContainerLow
+                                },
+                                contentColor = if (isSpeakerOn) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                             ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                         ) {
                             Icon(
-                                imageVector = if (isSpeakerOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.Outlined.Hearing,
+                                imageVector = if (isSpeakerOn) {
+                                    Icons.AutoMirrored.Outlined.VolumeUp
+                                } else {
+                                    Icons.Outlined.Hearing
+                                },
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isSpeakerOn) "Speaker" else "Earpiece",
                                 style = RelayTextTokens.labelLg,
@@ -707,28 +622,15 @@ fun AiHandlingCallView(
                                 softWrap = false,
                             )
                         }
-                        Button(
+                        FilledIconButton(
                             onClick = onEndCall,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.size(50.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Color(0xFFE63847),
+                                contentColor = Color.White,
                             ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CallEnd,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "End Call",
-                                style = RelayTextTokens.labelLg,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Icon(Icons.Outlined.CallEnd, contentDescription = "End Call")
                         }
                     }
                 }

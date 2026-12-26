@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_card_light"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <!-- Header Row -->
     <LinearLayout
@@ -15,9 +15,9 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="15dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="28dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="@string/app_launcher_name"
             android:scaleType="fitCenter"
             android:src="@drawable/callpilot_logo" />
@@ -29,9 +29,9 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="CallPilot • Jarvis"
-            android:textColor="#0F172A"
-            android:textSize="14sp"
+            android:text="Jarvis"
+            android:textColor="#132629"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,12 +39,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_widget_action_pill"
-            android:paddingStart="9dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="3dp"
-            android:text="Busy • 3s auto"
-            android:textColor="#1D4ED8"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="Off"
+            android:textColor="#005B58"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -53,75 +53,75 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="12dp"
         android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/widget_mode_busy"
+            android:id="@+id/widget_mode_off"
             android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_pill_selected"
             android:gravity="center"
             android:maxLines="1"
-            android:text="Busy"
+            android:text="Off"
             android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_mode_busy"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_widget_pill_unselected"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Busy"
+            android:textColor="#132629"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_mode_drive"
             android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_pill_unselected"
             android:gravity="center"
             android:maxLines="1"
             android:text="Drive"
-            android:textColor="#1E293B"
+            android:textColor="#132629"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_mode_exam"
             android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_pill_unselected"
             android:gravity="center"
             android:maxLines="1"
             android:text="Exam"
-            android:textColor="#1E293B"
+            android:textColor="#132629"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_mode_sleep"
             android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="32dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_pill_unselected"
             android:gravity="center"
             android:maxLines="1"
             android:text="Sleep"
-            android:textColor="#1E293B"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/widget_mode_off"
-            android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_widget_pill_unselected"
-            android:gravity="center"
-            android:maxLines="1"
-            android:text="Off"
-            android:textColor="#1E293B"
+            android:textColor="#132629"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -130,32 +130,32 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="12dp"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_btn_ask_jarvis"
             android:layout_width="0dp"
-            android:layout_height="32dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_action_pill"
             android:gravity="center"
             android:maxLines="1"
             android:text="Ask Jarvis"
-            android:textColor="#1D4ED8"
+            android:textColor="#005B58"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_self_call"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="36dp"
             android:layout_weight="1"
             android:background="@drawable/bg_widget_pill_selected"
             android:gravity="center"
             android:maxLines="1"
-            android:text="Self Call (AI)"
+            android:text="Talk to Jarvis"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />

@@ -470,6 +470,7 @@ object AiSettingsStore {
         inferredRegisterHint: String? = null,
         priorSummaries: List<String> = emptyList(),
         trainingRules: List<JarvisTrainingRule> = emptyList(),
+        activeCustomMode: AiCustomMode? = null,
     ): String {
         val persona = activePersona ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
         val name = activePersona?.name?.ifBlank { snapshot.assistantName } ?: snapshot.assistantName.ifBlank { "Jarvis" }
@@ -489,6 +490,7 @@ object AiSettingsStore {
         val styleRule = subOwner(baseStyleRule)
         val effectiveTonePreset = AiVaultStore.findTonePreset(contactOverride?.tonePresetId)
             ?: AiVaultStore.findTonePreset(callerGroup?.tonePresetId)
+            ?: AiVaultStore.findTonePreset(activeCustomMode?.tonePresetId)
             ?: AiVaultStore.tonePresetFor(persona.tonePresetId)
         val effectiveLanguage = contactOverride?.defaultLanguage ?: callerGroup?.defaultLanguage ?: persona.defaultLanguage
         val effectiveReplyLength = contactOverride?.replyLength
@@ -544,7 +546,9 @@ object AiSettingsStore {
             appendLine()
             appendLine("# Live Call Context")
             appendLine("- Current IST time: ${nowIstString()}")
-            appendLine("- Active mode: ${modePreset.label} — ${policy.behaviorDirective}")
+            val modeLabel = activeCustomMode?.name ?: modePreset.label
+            val modeDirective = activeCustomMode?.let { subOwner(it.behaviorDirective) } ?: policy.behaviorDirective
+            appendLine("- Active mode: $modeLabel — $modeDirective")
             if (resolvedContactName != null) {
                 val spokenName = callerFirstName ?: resolvedContactName
                 val numPart = callerNumber?.trim()?.takeIf { it.isNotBlank() }?.let { " (number: '$it')" }.orEmpty()

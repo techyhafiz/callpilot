@@ -193,6 +193,16 @@ object AiCommandAndSummaryClient {
 
         data object ListPersonas : ParsedAction()
 
+        data class CreateCustomMode(
+            val name: String,
+            val behaviorDirective: String,
+            val greetingHint: String = "",
+            val allowHandoff: Boolean = true,
+            val autoAnswerAfter3s: Boolean = true,
+            val tonePresetId: String? = null,
+            val activateNow: Boolean = true,
+        ) : ParsedAction()
+
         data class QueryCallLogs(
             val filter: String = "all", // "all" | "missed" | "incoming" | "outgoing" | "blocked" | "ai" | "attention"
             val query: String? = null,
@@ -515,7 +525,7 @@ object AiCommandAndSummaryClient {
             appendLine("- Placing Calls & Safety Gates: Use `PLACE_CALL` to dial directly, `LAUNCH_AI_CALL` (with `objective`) to send AI on an outbound call, `BLOCK_NUMBER` to block spam/callers, `DRAFT_MESSAGE` (channel SMS or WHATSAPP, with helpful natural `body`) to compose messages. Keep `\"confirmed\": false` unless the user already typed explicit confirmation.")
             appendLine("- Training & Nicknames: Whenever ${settings.ownerName} teaches a preference/habit/FAQ ('from now on...', 'always...', 'tell callers...', 'remember my gate closes at 10'), emit `TEACH_TRAINING_RULE`. Whenever they define a nickname ('Papa is Ramesh', 'when I say Boss call Rajeev'), emit `SAVE_CONTACT_ALIAS`. Always follow every rule listed under Learned Training Preferences below.")
             appendLine("- Device & Screening Actions: `TOGGLE_SCREENING` (BLOCK_UNKNOWN / BLOCK_HIDDEN / BLOCK_140), `SET_SPEED_DIAL` (slot 1..9), `STAR_CONTACT`, `DISMISS_ATTENTION`, `COMPLETE_NOTE`, `ADD_DICTIONARY_WORD`.")
-            appendLine("- Groups, Personas & Contacts: `QUERY_CONTACTS`, `ASSIGN_CONTACTS_TO_GROUP`, `CONFIGURE_GROUP`, `SET_CONTACT_PERSONA`, `CLEAR_CONTACT_PERSONA`, `CREATE_PERSONA`, `UPDATE_PERSONA`, `SWITCH_PERSONA`, `DELETE_PERSONA`, `LIST_PERSONAS`. Never invent contact names or phone numbers; check Aliases, Matched Contacts, or Last Listed Contacts.")
+            appendLine("- Groups, Personas & Custom Modes: `QUERY_CONTACTS`, `ASSIGN_CONTACTS_TO_GROUP`, `CONFIGURE_GROUP`, `SET_CONTACT_PERSONA`, `CLEAR_CONTACT_PERSONA`, `CREATE_PERSONA`, `UPDATE_PERSONA`, `SWITCH_PERSONA`, `DELETE_PERSONA`, `LIST_PERSONAS`, `CREATE_CUSTOM_MODE` (fields: `name`, `behaviorDirective`, `greetingHint`, `allowHandoff`, `tonePreset`, `activateNow`). Never invent contact names or phone numbers; check Aliases, Matched Contacts, or Last Listed Contacts.")
             appendLine()
             appendLine("Learned Training Preferences (MUST FOLLOW):")
             appendLine(trainingRulesSummary)
@@ -1124,6 +1134,24 @@ object AiCommandAndSummaryClient {
                     if (switched != null) {
                         actionBadges.add("Persona • ${switched.name}")
                     }
+                }
+
+                is ParsedAction.CreateCustomMode -> {
+                    val created = AiVaultStore.upsertCustomMode(
+                        context = appCtx,
+                        name = action.name,
+                        behaviorDirective = action.behaviorDirective,
+                        greetingHint = action.greetingHint,
+                        allowHandoff = action.allowHandoff,
+                        autoAnswerAfter3s = action.autoAnswerAfter3s,
+                        tonePresetId = action.tonePresetId,
+                        activateNow = action.activateNow,
+                    )
+                    if (action.activateNow) {
+                        onModeChange?.invoke(AssistantMode.BUSY)
+                    }
+                    val tag = if (action.activateNow) "Mode active • ${created.name}" else "Mode saved • ${created.name}"
+                    actionBadges.add(tag)
                 }
 
                 is ParsedAction.DeletePersona -> {
@@ -1954,6 +1982,31 @@ object AiCommandAndSummaryClient {
                             .ifEmpty { a.optString("name", "").trim() }
                         if (pName.isNotEmpty()) {
                             add(ParsedAction.SwitchPersona(pName))
+                        }
+                    }
+
+                    "CREATE_CUSTOM_MODE" -> {
+                        val mName = a.optString("name", "").trim()
+                            .ifEmpty { a.optString("modeName", "").trim() }
+                        val dir = a.optString("behaviorDirective", "").trim()
+                            .ifEmpty { a.optString("instruction", "").trim() }
+                            .ifEmpty { a.optString("detail", "").trim() }
+                        if (mName.isNotEmpty()) {
+                            add(
+                                ParsedAction.CreateCustomMode(
+                                    name = mName,
+                                    behaviorDirective = dir.ifEmpty {
+                                        "Let callers know {owner} is in $mName mode and handle the call politely."
+                                    },
+                                    greetingHint = a.optString("greetingHint", "").trim(),
+                                    allowHandoff = a.optBoolean("allowHandoff", true),
+                                    autoAnswerAfter3s = a.optBoolean("autoAnswerAfter3s", true),
+                                    tonePresetId = a.optString("tonePreset", "").trim()
+                                        .ifEmpty { a.optString("tonePresetId", "").trim() }
+                                        .takeIf { it.isNotEmpty() },
+                                    activateNow = a.optBoolean("activateNow", true),
+                                ),
+                            )
                         }
                     }
 

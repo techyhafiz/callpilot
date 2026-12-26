@@ -944,10 +944,12 @@ class ShellAiCallBridge {
             when {
                 svc != null && attrMethod != null -> {
                     invoke(attrMethod, svc, AudioManager.STREAM_VOICE_CALL, direction, 0, SHELL_CALLING_PACKAGE, null)
+                    AppLogger.i("setCallAudioMuteInternal($mute) via adjustStreamVolumeWithAttribution ok")
                     true
                 }
                 svc != null && legacyMethod != null -> {
                     invoke(legacyMethod, svc, AudioManager.STREAM_VOICE_CALL, direction, 0, SHELL_CALLING_PACKAGE)
+                    AppLogger.i("setCallAudioMuteInternal($mute) via adjustStreamVolume ok")
                     true
                 }
                 else -> false
