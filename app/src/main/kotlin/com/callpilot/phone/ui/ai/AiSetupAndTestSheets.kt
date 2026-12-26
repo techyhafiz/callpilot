@@ -701,6 +701,7 @@ fun AiSetupAndPersonaSheetContent(
                             sheetState = voiceSheetState,
                             containerColor = MaterialTheme.colorScheme.surface,
                         ) {
+                            val currentToneId = com.callpilot.phone.ai.AiVaultStore.effectiveTonePreset(context).id
                             GeminiVoicePickerSheetContent(
                                 initialVoiceId = selectedVoice,
                                 ownerName = ownerName,
@@ -709,6 +710,11 @@ fun AiSetupAndPersonaSheetContent(
                                     personaSavedBanner = true
                                 },
                                 onDismiss = { showVoicePickerSheet = false },
+                                initialTonePresetId = currentToneId,
+                                onSelectTonePreset = { pickedTone ->
+                                    AiVaultStore.updateActivePersonaTonePreset(context, pickedTone)
+                                    personaSavedBanner = true
+                                },
                             )
                         }
                     }

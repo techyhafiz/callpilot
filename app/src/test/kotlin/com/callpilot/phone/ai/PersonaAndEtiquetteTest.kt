@@ -408,4 +408,115 @@ class PersonaAndEtiquetteTest {
             AiVaultStore.resetToDefaultPersona(app)
         }
     }
+
+    @Test
+    fun tonePresetAndVoiceOverridesFollowContactThenGroupThenGlobalHierarchyAndPersist() {
+        // 1. Global active tone preset works for default Jarvis and persists across reload
+        val updatedGlobal = AiVaultStore.updateActivePersonaTonePreset(app, "friendly")
+        assertEquals("friendly", updatedGlobal.id)
+        AiVaultStore.updateActivePersonaVoice(app, "Charon")
+        AiVaultStore.reloadForTest(app)
+        assertEquals("friendly", AiVaultStore.effectiveTonePreset(app).id)
+        assertEquals("Charon", AiVaultStore.effectiveVoiceName(app))
+
+        // 2. Group tone + voice override beats global default
+        AiVaultStore.upsertCallerGroup(
+            context = app,
+            name = "Work",
+            defaultLanguage = GroupLanguage.ENGLISH,
+            tonePresetId = "professional",
+            voiceName = "Kore",
+        )
+        AiVaultStore.addMembersToGroup(
+            context = app,
+            groupName = "Work",
+            members = listOf("Raj Manager" to "+919877700011"),
+        )
+        AiVaultStore.reloadForTest(app)
+
+        val groupResolved = AiVaultStore.resolveEffectiveCallProfile(
+            context = app,
+            callerName = "Raj Manager",
+            callerNumber = "+919877700011",
+            isSavedContact = true,
+        )
+        assertEquals("professional", groupResolved.effectiveTonePreset.id)
+        assertEquals("Kore", groupResolved.effectiveVoiceName)
+        val groupPrompt = AiSettingsStore.buildSystemPrompt(
+            snapshot = AiSettingsSnapshot(ownerName = "Aarav"),
+            modePreset = AssistantMode.BUSY,
+            callerName = "Raj Manager",
+            callerNumber = "+919877700011",
+            outboundObjective = null,
+            activePersona = groupResolved.persona,
+            callerGroup = groupResolved.callerGroup,
+            contactOverride = groupResolved.contactOverride,
+        )
+        assertTrue(groupPrompt.contains("Tone preset (Professional)"))
+
+        // 3. Contact override beats both Group and Global and persists across reload
+        AiVaultStore.upsertContactOverride(
+            context = app,
+            contactName = "Raj Manager",
+            phoneNumber = "+919877700011",
+            tonePresetId = "concise",
+            voiceName = "Fenrir",
+        )
+        AiVaultStore.reloadForTest(app)
+
+        val contactResolved = AiVaultStore.resolveEffectiveCallProfile(
+            context = app,
+            callerName = "Raj Manager",
+            callerNumber = "+919877700011",
+            isSavedContact = true,
+        )
+        assertEquals("concise", contactResolved.effectiveTonePreset.id)
+        assertEquals("Fenrir", contactResolved.effectiveVoiceName)
+        assertTrue(contactResolved.sourceLabel.startsWith("Custom:"))
+        assertTrue(contactResolved.sourceLabel.contains("Brief & Direct"))
+        assertTrue(contactResolved.sourceLabel.contains("Deep"))
+
+        val contactPrompt = AiSettingsStore.buildSystemPrompt(
+            snapshot = AiSettingsSnapshot(ownerName = "Aarav"),
+            modePreset = AssistantMode.BUSY,
+            callerName = "Raj Manager",
+            callerNumber = "+919877700011",
+            outboundObjective = null,
+            activePersona = contactResolved.persona,
+            callerGroup = contactResolved.callerGroup,
+            contactOverride = contactResolved.contactOverride,
+        )
+        assertTrue(contactPrompt.contains("Tone preset (Brief & Direct)"))
+        assertTrue(contactPrompt.contains("1 ultra-crisp sentence"))
+
+        // 4. Clearing contact override reverts cleanly back to Work group's tone + voice
+        assertTrue(AiVaultStore.clearContactOverride(app, "Raj Manager", "+919877700011"))
+        val reverted = AiVaultStore.resolveEffectiveCallProfile(
+            context = app,
+            callerName = "Raj Manager",
+            callerNumber = "+919877700011",
+            isSavedContact = true,
+        )
+        assertEquals("professional", reverted.effectiveTonePreset.id)
+        assertEquals("Kore", reverted.effectiveVoiceName)
+
+        // 5. Command parser parses tonePreset + voiceName for group and contact actions
+        val cmdJson = """
+            {
+              "reply": "Updated Work group and Raj.",
+              "actions": [
+                {"type": "CONFIGURE_GROUP", "groupName": "Work", "tonePreset": "professional", "voiceName": "Orus"},
+                {"type": "SET_CONTACT_PERSONA", "targetContactName": "Raj Manager", "tonePreset": "friendly", "voiceName": "Puck"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = AiCommandAndSummaryClient.parseCommandJson(cmdJson, 1_760_000_000_000L)
+        assertNotNull(parsed)
+        val grpAct = parsed!!.actions[0] as AiCommandAndSummaryClient.ParsedAction.ConfigureGroup
+        assertEquals("professional", grpAct.tonePresetId)
+        assertEquals("Orus", grpAct.voiceName)
+        val ctAct = parsed.actions[1] as AiCommandAndSummaryClient.ParsedAction.SetContactPersona
+        assertEquals("friendly", ctAct.tonePresetId)
+        assertEquals("Puck", ctAct.voiceName)
+    }
 }

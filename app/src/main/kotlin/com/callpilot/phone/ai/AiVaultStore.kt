@@ -235,6 +235,17 @@ enum class AiDisclosureMode(val label: String, val directive: String) {
     SUBTLE_ASSISTANT("Subtle assistant", "Introduce yourself simply as {owner}'s assistant helping with calls; honestly confirm you are an AI if the caller asks."),
 }
 
+data class AiTonePreset(
+    val id: String,
+    val label: String,
+    val tagline: String,
+    val promptDirective: String,
+    val toneTags: List<String>,
+    val replyLength: ReplyLength,
+    val recommendedVoiceId: String,
+    val sampleDialogue: String,
+)
+
 data class AiPersonaProfile(
     val id: String,
     val name: String,
@@ -244,6 +255,7 @@ data class AiPersonaProfile(
     val callerStylePrompt: String,
     val defaultLanguage: GroupLanguage = GroupLanguage.HINDI,
     val voiceName: String = "Charon",
+    val tonePresetId: String = AiVaultStore.DEFAULT_TONE_PRESET_ID,
     val toneTags: List<String> = emptyList(),
     val replyLength: ReplyLength = ReplyLength.BALANCED,
     val aiDisclosure: AiDisclosureMode = AiDisclosureMode.ADAPTIVE,
@@ -263,6 +275,8 @@ data class AiCallerGroup(
     val memberPhones: List<String> = emptyList(),
     val memberNames: List<String> = emptyList(),
     val assignedPersonaId: String? = null,
+    val tonePresetId: String? = null,
+    val voiceName: String? = null,
     val toneTags: List<String> = emptyList(),
     val replyLength: ReplyLength? = null,
     val aiDisclosure: AiDisclosureMode? = null,
@@ -278,6 +292,8 @@ data class AiContactPersonaOverride(
     val contactName: String,
     val phoneNumber: String = "",
     val assignedPersonaId: String? = null,
+    val tonePresetId: String? = null,
+    val voiceName: String? = null,
     val defaultLanguage: GroupLanguage? = null,
     val tonePrompt: String = "",
     val toneTags: List<String> = emptyList(),
@@ -296,6 +312,8 @@ data class ResolvedCallProfile(
     val callerGroup: AiCallerGroup? = null,
     val inferredRegisterHint: String? = null,
     val priorSummaries: List<String> = emptyList(),
+    val effectiveTonePreset: AiTonePreset = AiVaultStore.DEFAULT_TONE_PRESET,
+    val effectiveVoiceName: String = AiSettingsStore.IN_CALL_DEFAULT_VOICE,
 )
 
 data class ListedContactCandidate(
@@ -319,6 +337,107 @@ data class ListedContactCandidate(
 object AiVaultStore {
     const val DEFAULT_JARVIS_PERSONA_ID = "jarvis_default"
     const val UNKNOWN_GROUP_NAME = "Unknown"
+    const val DEFAULT_TONE_PRESET_ID = "balanced"
+
+    val TONE_PRESET_CATALOG = listOf(
+        AiTonePreset(
+            id = "balanced",
+            label = "Balanced",
+            tagline = "Warm, natural & poised",
+            promptDirective = "Keep a poised, warm, natural conversational tone — friendly without " +
+                "overdoing humor and polite without sounding stiff.",
+            toneTags = listOf("Warm", "Crisp"),
+            replyLength = ReplyLength.BALANCED,
+            recommendedVoiceId = "Charon",
+            sampleDialogue = "Hi! This is Jarvis picking up for {owner}. They stepped away for a " +
+                "moment—can I take a quick message or check if it's urgent?",
+        ),
+        AiTonePreset(
+            id = "friendly",
+            label = "Friendly",
+            tagline = "Upbeat, warm & welcoming",
+            promptDirective = "Sound genuinely friendly, upbeat, and welcoming — put callers at ease " +
+                "immediately with warmth and natural human phrasing.",
+            toneTags = listOf("Warm", "Casual", "Empathetic"),
+            replyLength = ReplyLength.BALANCED,
+            recommendedVoiceId = "Puck",
+            sampleDialogue = "Hey there! {owner} can't grab the phone right now, but I've got you " +
+                "covered—what's up, and would you like me to pass anything along?",
+        ),
+        AiTonePreset(
+            id = "professional",
+            label = "Professional",
+            tagline = "Polite, polished & business-ready",
+            promptDirective = "Speak like a polished, courteous executive assistant — clear, " +
+                "structured, articulate, and business-appropriate with zero slang or jokes.",
+            toneTags = listOf("Formal", "Respectful", "Crisp"),
+            replyLength = ReplyLength.BALANCED,
+            recommendedVoiceId = "Kore",
+            sampleDialogue = "Good day, you've reached {owner}'s assistant. They are currently " +
+                "unavailable—may I take your name and a brief note so they can follow up?",
+        ),
+        AiTonePreset(
+            id = "respectful",
+            label = "Warm & Respectful",
+            tagline = "Gentle, polite with Aap / Ji / Sir",
+            promptDirective = "Speak gently with high warmth and respect — use natural Aap/Ji or " +
+                "Sir/Ma'am honorifics, unhurried patience, and courteous reassurance.",
+            toneTags = listOf("Warm", "Respectful"),
+            replyLength = ReplyLength.BALANCED,
+            recommendedVoiceId = "Aoede",
+            sampleDialogue = "Namaste ji! {owner} abhi phone nahi utha paa rahe hain—aap aaram se " +
+                "bata dijiye, main unhe aapka message pahuncha dunga.",
+        ),
+        AiTonePreset(
+            id = "casual",
+            label = "Casual & Chill",
+            tagline = "Relaxed, everyday smart-friend vibe",
+            promptDirective = "Keep it super relaxed and conversational like a sharp friend answering " +
+                "the phone — natural everyday phrasing and light wit where appropriate.",
+            toneTags = listOf("Casual", "Witty", "Desi"),
+            replyLength = ReplyLength.CONVERSATIONAL,
+            recommendedVoiceId = "Zephyr",
+            sampleDialogue = "Hey! {owner}'s tied up for a bit right now. No stress—tell me what's " +
+                "going on and I'll make sure they get back to you.",
+        ),
+        AiTonePreset(
+            id = "concise",
+            label = "Brief & Direct",
+            tagline = "Short, crisp 1-line replies",
+            promptDirective = "Be ultra-concise, direct, and efficient — 1 crisp sentence per turn, " +
+                "zero filler, capture the key point quickly while staying polite.",
+            toneTags = listOf("Crisp", "Formal"),
+            replyLength = ReplyLength.ULTRA_BRIEF,
+            recommendedVoiceId = "Orus",
+            sampleDialogue = "Hi, {owner}'s assistant here. They're unavailable right now—share the " +
+                "key detail and I'll pass it straight along.",
+        ),
+        AiTonePreset(
+            id = "gatekeeper",
+            label = "Firm Gatekeeper",
+            tagline = "Guarded, filters spam & protects privacy",
+            promptDirective = "Act as a calm, firm, privacy-first gatekeeper — verify who is calling " +
+                "before sharing anything, protect {owner}'s details, and close spam calls in one line.",
+            toneTags = listOf("Crisp", "Respectful", "Gatekeeper"),
+            replyLength = ReplyLength.ULTRA_BRIEF,
+            recommendedVoiceId = "Fenrir",
+            sampleDialogue = "Hello, you've reached {owner}'s call screening assistant. Please state " +
+                "your name and reason for calling so I can check if they're available.",
+        ),
+    )
+
+    val DEFAULT_TONE_PRESET: AiTonePreset = TONE_PRESET_CATALOG.first()
+
+    fun findTonePreset(idOrLabel: String?): AiTonePreset? {
+        val clean = idOrLabel?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        return TONE_PRESET_CATALOG.firstOrNull {
+            it.id.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true)
+        }
+    }
+
+    fun tonePresetFor(idOrLabel: String?): AiTonePreset =
+        findTonePreset(idOrLabel) ?: DEFAULT_TONE_PRESET
 
     val availableToneTags = listOf(
         "Warm",
@@ -357,6 +476,7 @@ object AiVaultStore {
             AssistantMode.EXAM to GroupCallAction.SCREEN_FIRST,
         ),
         toneTags = listOf("Crisp", "Respectful"),
+        tonePresetId = "gatekeeper",
         replyLength = ReplyLength.ULTRA_BRIEF,
         aiDisclosure = AiDisclosureMode.ADAPTIVE,
         isBuiltInUnknown = true,
@@ -372,6 +492,7 @@ object AiVaultStore {
             callerStylePrompt = "Warm, friendly, cheerful smart friend handling calls smoothly in natural Hinglish or English.",
             defaultLanguage = GroupLanguage.HINDI,
             voiceName = "Aoede",
+            tonePresetId = "friendly",
             toneTags = listOf("Warm", "Witty"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.ADAPTIVE,
@@ -385,6 +506,7 @@ object AiVaultStore {
             callerStylePrompt = "Polished, courteous executive assistant keeping calls crisp, structured, and polite.",
             defaultLanguage = GroupLanguage.ENGLISH,
             voiceName = "Kore",
+            tonePresetId = "professional",
             toneTags = listOf("Formal", "Crisp", "Respectful"),
             replyLength = ReplyLength.ULTRA_BRIEF,
             aiDisclosure = AiDisclosureMode.SUBTLE_ASSISTANT,
@@ -398,6 +520,7 @@ object AiVaultStore {
             callerStylePrompt = "Easygoing, relatable casual friend answering naturally in everyday Hinglish.",
             defaultLanguage = GroupLanguage.HINDI,
             voiceName = "Puck",
+            tonePresetId = "casual",
             toneTags = listOf("Casual", "Desi", "Warm"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.ADAPTIVE,
@@ -415,6 +538,7 @@ object AiVaultStore {
                 AssistantMode.BUSY to GroupCallAction.RING_DIRECTLY,
                 AssistantMode.EXAM to GroupCallAction.SCREEN_FIRST,
             ),
+            tonePresetId = "respectful",
             toneTags = listOf("Warm", "Respectful"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.SUBTLE_ASSISTANT,
@@ -425,6 +549,7 @@ object AiVaultStore {
             defaultLanguage = GroupLanguage.HINDI,
             tonePrompt = "Casual, friendly college-mate vibe in natural Hinglish.",
             handoffPriority = "normal",
+            tonePresetId = "casual",
             toneTags = listOf("Casual", "Warm", "Desi"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.ADAPTIVE,
@@ -439,6 +564,7 @@ object AiVaultStore {
                 AssistantMode.LECTURE to GroupCallAction.SCREEN_FIRST,
                 AssistantMode.EXAM to GroupCallAction.SCREEN_FIRST,
             ),
+            tonePresetId = "professional",
             toneTags = listOf("Formal", "Respectful", "Crisp"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.SUBTLE_ASSISTANT,
@@ -449,6 +575,7 @@ object AiVaultStore {
             defaultLanguage = GroupLanguage.HINDI,
             tonePrompt = "Friendly, casual smart-friend vibe in natural Hinglish.",
             handoffPriority = "normal",
+            tonePresetId = "friendly",
             toneTags = listOf("Casual", "Witty", "Desi"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.ADAPTIVE,
@@ -459,6 +586,7 @@ object AiVaultStore {
             defaultLanguage = GroupLanguage.HINDI,
             tonePrompt = "Warm, polite, respectful tone with Aap/Ji honorifics in Hindi.",
             handoffPriority = "normal",
+            tonePresetId = "respectful",
             toneTags = listOf("Warm", "Respectful"),
             replyLength = ReplyLength.BALANCED,
             aiDisclosure = AiDisclosureMode.SUBTLE_ASSISTANT,
@@ -469,6 +597,7 @@ object AiVaultStore {
             defaultLanguage = GroupLanguage.ENGLISH,
             tonePrompt = "Crisp, courteous, professional assistant tone.",
             handoffPriority = "normal",
+            tonePresetId = "professional",
             toneTags = listOf("Formal", "Crisp"),
             replyLength = ReplyLength.ULTRA_BRIEF,
             aiDisclosure = AiDisclosureMode.SUBTLE_ASSISTANT,
@@ -484,6 +613,7 @@ object AiVaultStore {
     private const val KEY_ACTIVE_PERSONA_ID = "vault_active_persona_id_v1"
     private const val KEY_DEFAULT_LANGUAGE = "vault_default_language_v1"
     private const val KEY_DEFAULT_JARVIS_VOICE = "vault_default_jarvis_voice_v1"
+    private const val KEY_DEFAULT_JARVIS_TONE_PRESET = "vault_default_jarvis_tone_preset_v1"
     private const val KEY_CALLER_GROUPS = "vault_caller_groups_v1"
     private const val KEY_CONTACT_OVERRIDES = "vault_contact_overrides_v1"
     private const val KEY_TRAINING_RULES = "vault_training_rules_v1"
@@ -562,7 +692,8 @@ object AiVaultStore {
             val loadedPersonas = loadPersonasInternal(p)
             val language = GroupLanguage.entries.firstOrNull { it.name == p.getString(KEY_DEFAULT_LANGUAGE, null) }
                 ?: DEFAULT_JARVIS_PERSONA.defaultLanguage
-            _personas.value = ensureDefaultPersonaPresent(loadedPersonas, language)
+            val defaultToneId = tonePresetFor(p.getString(KEY_DEFAULT_JARVIS_TONE_PRESET, null)).id
+            _personas.value = ensureDefaultPersonaPresent(loadedPersonas, language, defaultToneId)
             val storedActive = p.getString(KEY_ACTIVE_PERSONA_ID, DEFAULT_JARVIS_PERSONA_ID).orEmpty()
             _activePersonaId.value = _personas.value.firstOrNull { it.id == storedActive }?.id ?: DEFAULT_JARVIS_PERSONA_ID
             _callerGroups.value = ensureBuiltInUnknownGroup(loadCallerGroupsInternal(p))
@@ -624,9 +755,16 @@ object AiVaultStore {
         list: List<AiPersonaProfile>,
         language: GroupLanguage = _personas.value.firstOrNull { it.id == DEFAULT_JARVIS_PERSONA_ID }?.defaultLanguage
             ?: DEFAULT_JARVIS_PERSONA.defaultLanguage,
+        tonePresetId: String = _personas.value.firstOrNull { it.id == DEFAULT_JARVIS_PERSONA_ID }?.tonePresetId
+            ?: DEFAULT_JARVIS_PERSONA.tonePresetId,
     ): List<AiPersonaProfile> {
         val others = list.filterNot { it.id == DEFAULT_JARVIS_PERSONA_ID }
-        return listOf(DEFAULT_JARVIS_PERSONA.copy(defaultLanguage = language)) + others
+        return listOf(
+            DEFAULT_JARVIS_PERSONA.copy(
+                defaultLanguage = language,
+                tonePresetId = tonePresetFor(tonePresetId).id,
+            ),
+        ) + others
     }
 
     fun getActivePersona(context: Context): AiPersonaProfile {
@@ -636,12 +774,24 @@ object AiVaultStore {
     }
 
     /**
-     * Resolves the single authoritative Gemini voice name used everywhere for [persona]
-     * (in-call screening, Self Call, Persona Studio display/preview, and Settings).
-     * Locked default Jarvis inherits the user's configured in-call default voice ("Charon" by default),
-     * while custom personas use their own saved voice falling back to that default.
+     * Resolves the single authoritative Gemini voice name used everywhere (in-call screening,
+     * Self Call, Persona Studio, and Settings), honoring 3-tier overrides:
+     * Contact override -> Caller Group -> Active Persona -> Global default.
      */
-    fun effectiveVoiceName(context: Context, persona: AiPersonaProfile? = null): String {
+    fun effectiveVoiceName(
+        context: Context,
+        persona: AiPersonaProfile? = null,
+        callerGroup: AiCallerGroup? = null,
+        contactOverride: AiContactPersonaOverride? = null,
+    ): String {
+        val explicitContact = contactOverride?.voiceName?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitContact != null) {
+            return AiSettingsStore.voiceOptionFor(explicitContact).id
+        }
+        val explicitGroup = callerGroup?.voiceName?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitGroup != null) {
+            return AiSettingsStore.voiceOptionFor(explicitGroup).id
+        }
         val resolved = persona ?: getActivePersona(context)
         val fallbackVoice = AiSettingsStore.ensureLoaded(context).voiceName
             .trim()
@@ -651,6 +801,22 @@ object AiVaultStore {
         } else {
             resolved.voiceName.trim().ifEmpty { fallbackVoice }
         }
+    }
+
+    /**
+     * Resolves the authoritative [AiTonePreset] honoring 3-tier inheritance:
+     * Contact override -> Caller Group -> Active Persona.
+     */
+    fun effectiveTonePreset(
+        context: Context,
+        persona: AiPersonaProfile? = null,
+        callerGroup: AiCallerGroup? = null,
+        contactOverride: AiContactPersonaOverride? = null,
+    ): AiTonePreset {
+        findTonePreset(contactOverride?.tonePresetId)?.let { return it }
+        findTonePreset(callerGroup?.tonePresetId)?.let { return it }
+        val resolved = persona ?: getActivePersona(context)
+        return tonePresetFor(resolved.tonePresetId)
     }
 
     private fun ensureBuiltInUnknownGroup(list: List<AiCallerGroup>): List<AiCallerGroup> {
@@ -674,6 +840,7 @@ object AiVaultStore {
         addressOwnerAs: String = "Sir",
         voiceName: String = "Charon",
         activateNow: Boolean = true,
+        tonePresetId: String = DEFAULT_TONE_PRESET_ID,
         toneTags: List<String> = emptyList(),
         replyLength: ReplyLength = ReplyLength.BALANCED,
         aiDisclosure: AiDisclosureMode = AiDisclosureMode.ADAPTIVE,
@@ -711,6 +878,7 @@ object AiVaultStore {
             callerStylePrompt = cleanCallerStyle,
             defaultLanguage = defaultLanguage,
             voiceName = voiceName.trim().ifEmpty { "Charon" },
+            tonePresetId = tonePresetFor(tonePresetId).id,
             toneTags = toneTags.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             replyLength = replyLength,
             aiDisclosure = aiDisclosure,
@@ -781,8 +949,16 @@ object AiVaultStore {
     fun resetToDefaultPersona(context: Context): AiPersonaProfile {
         ensureLoaded(context)
         synchronized(lock) {
-            prefs(context).edit().remove(KEY_DEFAULT_JARVIS_VOICE).remove(KEY_DEFAULT_LANGUAGE).apply()
-            _personas.value = ensureDefaultPersonaPresent(_personas.value, DEFAULT_JARVIS_PERSONA.defaultLanguage)
+            prefs(context).edit()
+                .remove(KEY_DEFAULT_JARVIS_VOICE)
+                .remove(KEY_DEFAULT_LANGUAGE)
+                .remove(KEY_DEFAULT_JARVIS_TONE_PRESET)
+                .apply()
+            _personas.value = ensureDefaultPersonaPresent(
+                _personas.value,
+                DEFAULT_JARVIS_PERSONA.defaultLanguage,
+                DEFAULT_TONE_PRESET_ID,
+            )
         }
         return switchActivePersona(context, DEFAULT_JARVIS_PERSONA_ID) ?: DEFAULT_JARVIS_PERSONA
     }
@@ -813,7 +989,7 @@ object AiVaultStore {
         return clean
     }
 
-    /** The locked profile keeps its built-in instructions. Only its language preference is editable. */
+    /** The locked profile keeps its built-in instructions. Its language and tone preset remain editable. */
     fun updateActivePersonaLanguage(context: Context, language: GroupLanguage) {
         ensureLoaded(context)
         synchronized(lock) {
@@ -828,6 +1004,28 @@ object AiVaultStore {
             }
             _personas.value = next
         }
+    }
+
+    /**
+     * Updates the selected [AiTonePreset] for the active persona (including default Jarvis via
+     * `KEY_DEFAULT_JARVIS_TONE_PRESET`) so tone presets take effect immediately across calls & chat.
+     */
+    fun updateActivePersonaTonePreset(context: Context, tonePresetId: String): AiTonePreset {
+        ensureLoaded(context)
+        val preset = tonePresetFor(tonePresetId)
+        synchronized(lock) {
+            val active = getActivePersona(context)
+            val next = _personas.value.map {
+                if (it.id == active.id) it.copy(tonePresetId = preset.id) else it
+            }
+            if (active.isLockedDefault) {
+                prefs(context).edit().putString(KEY_DEFAULT_JARVIS_TONE_PRESET, preset.id).apply()
+            } else {
+                persistPersonas(prefs(context), next)
+            }
+            _personas.value = next
+        }
+        return preset
     }
 
     fun deletePersona(context: Context, idOrName: String): Boolean {
@@ -866,6 +1064,10 @@ object AiVaultStore {
         modePolicies: Map<AssistantMode, GroupCallAction>? = null,
         assignedPersonaId: String? = null,
         clearAssignedPersona: Boolean = false,
+        tonePresetId: String? = null,
+        clearTonePreset: Boolean = false,
+        voiceName: String? = null,
+        clearVoiceName: Boolean = false,
         toneTags: List<String>? = null,
         replyLength: ReplyLength? = null,
         clearReplyLength: Boolean = false,
@@ -895,6 +1097,17 @@ object AiVaultStore {
                 assignedPersonaId != null -> assignedPersonaId.trim().takeIf { it.isNotEmpty() }
                 else -> existing?.assignedPersonaId ?: tpl?.assignedPersonaId
             }
+            val resolvedTonePresetId = when {
+                clearTonePreset -> null
+                tonePresetId != null -> findTonePreset(tonePresetId)?.id
+                else -> existing?.tonePresetId ?: tpl?.tonePresetId
+            }
+            val resolvedVoiceName = when {
+                clearVoiceName -> null
+                voiceName != null -> voiceName.trim().takeIf { it.isNotEmpty() }
+                    ?.let { AiSettingsStore.voiceOptionFor(it).id }
+                else -> existing?.voiceName ?: tpl?.voiceName
+            }
             result = if (existing != null) {
                 existing.copy(
                     name = existing.name,
@@ -903,6 +1116,8 @@ object AiVaultStore {
                     handoffPriority = handoffPriority?.trim()?.takeIf { it.isNotEmpty() } ?: existing.handoffPriority,
                     modePolicies = mergedPolicies,
                     assignedPersonaId = resolvedPersonaId,
+                    tonePresetId = resolvedTonePresetId,
+                    voiceName = resolvedVoiceName,
                     toneTags = toneTags?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct() ?: existing.toneTags,
                     replyLength = if (clearReplyLength) null else replyLength ?: existing.replyLength,
                     aiDisclosure = if (clearAiDisclosure) null else aiDisclosure ?: existing.aiDisclosure,
@@ -920,6 +1135,8 @@ object AiVaultStore {
                     handoffPriority = handoffPriority?.trim()?.takeIf { it.isNotEmpty() } ?: tpl?.handoffPriority ?: "normal",
                     modePolicies = modePolicies ?: tpl?.modePolicies.orEmpty(),
                     assignedPersonaId = resolvedPersonaId,
+                    tonePresetId = resolvedTonePresetId,
+                    voiceName = resolvedVoiceName,
                     toneTags = toneTags?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct() ?: tpl?.toneTags.orEmpty(),
                     replyLength = replyLength ?: tpl?.replyLength,
                     aiDisclosure = aiDisclosure ?: tpl?.aiDisclosure,
@@ -1128,6 +1345,10 @@ object AiVaultStore {
         phoneNumber: String,
         assignedPersonaId: String? = null,
         clearAssignedPersona: Boolean = false,
+        tonePresetId: String? = null,
+        clearTonePreset: Boolean = false,
+        voiceName: String? = null,
+        clearVoiceName: Boolean = false,
         defaultLanguage: GroupLanguage? = null,
         clearDefaultLanguage: Boolean = false,
         tonePrompt: String? = null,
@@ -1153,12 +1374,25 @@ object AiVaultStore {
                 assignedPersonaId != null -> assignedPersonaId.trim().takeIf { it.isNotEmpty() }
                 else -> existing?.assignedPersonaId
             }
+            val resolvedTonePresetId = when {
+                clearTonePreset -> null
+                tonePresetId != null -> findTonePreset(tonePresetId)?.id
+                else -> existing?.tonePresetId
+            }
+            val resolvedVoiceName = when {
+                clearVoiceName -> null
+                voiceName != null -> voiceName.trim().takeIf { it.isNotEmpty() }
+                    ?.let { AiSettingsStore.voiceOptionFor(it).id }
+                else -> existing?.voiceName
+            }
             result = AiContactPersonaOverride(
                 id = existing?.id ?: nextId(),
                 contactKey = existing?.contactKey ?: key,
                 contactName = cleanName,
                 phoneNumber = cleanPhone.ifEmpty { existing?.phoneNumber.orEmpty() },
                 assignedPersonaId = resolvedPersonaId,
+                tonePresetId = resolvedTonePresetId,
+                voiceName = resolvedVoiceName,
                 defaultLanguage = if (clearDefaultLanguage) null else defaultLanguage ?: existing?.defaultLanguage,
                 tonePrompt = tonePrompt?.trim() ?: existing?.tonePrompt.orEmpty(),
                 toneTags = toneTags?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct() ?: existing?.toneTags.orEmpty(),
@@ -1262,9 +1496,26 @@ object AiVaultStore {
         }
 
         val winningPersona = contactPersona ?: groupPersona ?: globalPersona
+        val effectiveTone = effectiveTonePreset(context, winningPersona, effectiveGroup, contactOv)
+        val effectiveVoice = effectiveVoiceName(context, winningPersona, effectiveGroup, contactOv)
+        val hasContactCustom = contactOv != null && (
+            contactPersona != null ||
+                contactOv.tonePresetId != null ||
+                contactOv.voiceName != null ||
+                contactOv.tonePrompt.isNotBlank() ||
+                contactOv.toneTags.isNotEmpty() ||
+                contactOv.customGreeting.isNotBlank()
+            )
         val sourceLabel = when {
-            contactOv != null && (contactPersona != null || contactOv.tonePrompt.isNotBlank() || contactOv.toneTags.isNotEmpty() || contactOv.customGreeting.isNotBlank()) ->
-                "Custom: ${winningPersona.name}"
+            hasContactCustom -> {
+                val bits = buildList {
+                    if (contactPersona != null) add(contactPersona.name)
+                    contactOv?.tonePresetId?.let { add(tonePresetFor(it).label) }
+                    contactOv?.voiceName?.let { add(AiSettingsStore.voiceDisplayLabel(it)) }
+                }
+                val detail = bits.joinToString(" · ").ifEmpty { winningPersona.name }
+                "Custom: $detail"
+            }
             effectiveGroup != null && groupPersona != null ->
                 "Inherited: ${effectiveGroup.name} • ${winningPersona.name}"
             effectiveGroup != null ->
@@ -1287,6 +1538,8 @@ object AiVaultStore {
             callerGroup = effectiveGroup,
             inferredRegisterHint = registerHint,
             priorSummaries = continuity,
+            effectiveTonePreset = effectiveTone,
+            effectiveVoiceName = effectiveVoice,
         )
     }
 
@@ -1312,6 +1565,7 @@ object AiVaultStore {
             .put("callerStylePrompt", sanitizeTemplateText(persona.callerStylePrompt, ownerNameToStrip))
             .put("defaultLanguage", persona.defaultLanguage.name)
             .put("voiceName", persona.voiceName)
+            .put("tonePresetId", persona.tonePresetId)
             .put("toneTags", JSONArray(persona.toneTags))
             .put("replyLength", persona.replyLength.name)
             .put("aiDisclosure", persona.aiDisclosure.name)
@@ -1342,6 +1596,7 @@ object AiVaultStore {
             addressOwnerAs = obj.optString("addressOwnerAs", "Sir").ifBlank { "Sir" },
             voiceName = obj.optString("voiceName", "Charon").ifBlank { "Charon" },
             activateNow = activateNow,
+            tonePresetId = obj.optString("tonePresetId", DEFAULT_TONE_PRESET_ID).ifBlank { DEFAULT_TONE_PRESET_ID },
             toneTags = tones,
             replyLength = replyLen,
             aiDisclosure = disclosure,
@@ -1364,6 +1619,8 @@ object AiVaultStore {
             .put("modePolicies", policiesObj)
             .put("toneTags", JSONArray(group.toneTags))
             .apply {
+                group.tonePresetId?.let { put("tonePresetId", it) }
+                group.voiceName?.let { put("voiceName", it) }
                 group.replyLength?.let { put("replyLength", it.name) }
                 group.aiDisclosure?.let { put("aiDisclosure", it.name) }
             }
@@ -1402,6 +1659,8 @@ object AiVaultStore {
             tonePrompt = obj.optString("tonePrompt", ""),
             handoffPriority = obj.optString("handoffPriority", "normal"),
             modePolicies = policiesMap,
+            tonePresetId = obj.optString("tonePresetId", "").takeIf { it.isNotBlank() },
+            voiceName = obj.optString("voiceName", "").takeIf { it.isNotBlank() },
             toneTags = optStringList(obj, "toneTags"),
             replyLength = replyLen,
             aiDisclosure = disclosure,
@@ -2540,6 +2799,7 @@ object AiVaultStore {
                     .put("callerStylePrompt", item.callerStylePrompt)
                     .put("defaultLanguage", item.defaultLanguage.name)
                     .put("voiceName", item.voiceName)
+                    .put("tonePresetId", item.tonePresetId)
                     .put("toneTags", JSONArray(item.toneTags))
                     .put("replyLength", item.replyLength.name)
                     .put("aiDisclosure", item.aiDisclosure.name)
@@ -2579,6 +2839,7 @@ object AiVaultStore {
                             callerStylePrompt = o.optString("callerStylePrompt", ownerStyle).ifBlank { ownerStyle },
                             defaultLanguage = lang,
                             voiceName = o.optString("voiceName", "Charon").ifBlank { "Charon" },
+                            tonePresetId = tonePresetFor(o.optString("tonePresetId", DEFAULT_TONE_PRESET_ID)).id,
                             toneTags = optStringList(o, "toneTags"),
                             replyLength = rLen,
                             aiDisclosure = disc,
@@ -2616,6 +2877,8 @@ object AiVaultStore {
                 .put("avoidRules", JSONArray(g.avoidRules))
                 .put("isBuiltInUnknown", g.isBuiltInUnknown)
             g.assignedPersonaId?.let { obj.put("assignedPersonaId", it) }
+            g.tonePresetId?.let { obj.put("tonePresetId", it) }
+            g.voiceName?.let { obj.put("voiceName", it) }
             g.replyLength?.let { obj.put("replyLength", it.name) }
             g.aiDisclosure?.let { obj.put("aiDisclosure", it.name) }
             arr.put(obj)
@@ -2670,6 +2933,8 @@ object AiVaultStore {
                             memberPhones = phones,
                             memberNames = names,
                             assignedPersonaId = o.optString("assignedPersonaId", "").takeIf { it.isNotBlank() },
+                            tonePresetId = o.optString("tonePresetId", "").takeIf { it.isNotBlank() },
+                            voiceName = o.optString("voiceName", "").takeIf { it.isNotBlank() },
                             toneTags = optStringList(o, "toneTags"),
                             replyLength = rLen,
                             aiDisclosure = disc,
@@ -2701,6 +2966,8 @@ object AiVaultStore {
                 .put("avoidRules", JSONArray(ov.avoidRules))
                 .put("modePolicies", policiesObj)
             ov.assignedPersonaId?.let { o.put("assignedPersonaId", it) }
+            ov.tonePresetId?.let { o.put("tonePresetId", it) }
+            ov.voiceName?.let { o.put("voiceName", it) }
             ov.defaultLanguage?.let { o.put("defaultLanguage", it.name) }
             ov.replyLength?.let { o.put("replyLength", it.name) }
             ov.aiDisclosure?.let { o.put("aiDisclosure", it.name) }
@@ -2737,6 +3004,8 @@ object AiVaultStore {
                             contactName = cName.ifEmpty { o.optString("phoneNumber", "Contact") },
                             phoneNumber = o.optString("phoneNumber", ""),
                             assignedPersonaId = o.optString("assignedPersonaId", "").takeIf { it.isNotBlank() },
+                            tonePresetId = o.optString("tonePresetId", "").takeIf { it.isNotBlank() },
+                            voiceName = o.optString("voiceName", "").takeIf { it.isNotBlank() },
                             defaultLanguage = o.optString("defaultLanguage", "").takeIf { it.isNotBlank() }?.let {
                                 runCatching { GroupLanguage.valueOf(it) }.getOrNull()
                             },

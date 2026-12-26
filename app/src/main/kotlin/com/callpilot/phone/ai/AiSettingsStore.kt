@@ -487,12 +487,22 @@ object AiSettingsStore {
             }
         }
         val styleRule = subOwner(baseStyleRule)
+        val effectiveTonePreset = AiVaultStore.findTonePreset(contactOverride?.tonePresetId)
+            ?: AiVaultStore.findTonePreset(callerGroup?.tonePresetId)
+            ?: AiVaultStore.tonePresetFor(persona.tonePresetId)
         val effectiveLanguage = contactOverride?.defaultLanguage ?: callerGroup?.defaultLanguage ?: persona.defaultLanguage
-        val effectiveReplyLength = contactOverride?.replyLength ?: callerGroup?.replyLength ?: persona.replyLength
+        val effectiveReplyLength = contactOverride?.replyLength
+            ?: callerGroup?.replyLength
+            ?: if (persona.replyLength != ReplyLength.BALANCED) {
+                persona.replyLength
+            } else {
+                effectiveTonePreset.replyLength
+            }
         val effectiveDisclosure = contactOverride?.aiDisclosure ?: callerGroup?.aiDisclosure ?: persona.aiDisclosure
-        val effectiveTones = (contactOverride?.toneTags?.takeIf { it.isNotEmpty() }
+        val baseTones = contactOverride?.toneTags?.takeIf { it.isNotEmpty() }
             ?: callerGroup?.toneTags?.takeIf { it.isNotEmpty() }
-            ?: persona.toneTags).distinct()
+            ?: persona.toneTags
+        val effectiveTones = (effectiveTonePreset.toneTags + baseTones).distinct()
         val effectiveGreeting = subOwner(
             contactOverride?.customGreeting?.takeIf { it.isNotBlank() }
                 ?: callerGroup?.customGreeting?.takeIf { it.isNotBlank() }
@@ -520,6 +530,7 @@ object AiSettingsStore {
                 appendLine("- Always address callers by their FIRST NAME ONLY when speaking (e.g., say \"Kunal\", never \"Kunal Bankhele\"), while keeping their full saved name in saved notes and reminders.")
             }
             appendLine("- Core persona vibe: $styleRule")
+            appendLine("- Tone preset (${effectiveTonePreset.label}): ${subOwner(effectiveTonePreset.promptDirective)}")
             if (effectiveTones.isNotEmpty()) {
                 appendLine("- Tone & formality profile: ${effectiveTones.joinToString(", ")}")
             }

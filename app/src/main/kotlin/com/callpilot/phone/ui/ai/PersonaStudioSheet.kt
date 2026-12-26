@@ -1,10 +1,14 @@
 package com.callpilot.phone.ui.ai
 
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.ui.components.*
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -116,6 +121,7 @@ fun PersonaStudioSheetContent(
     var importJsonDraft by remember { mutableStateOf("") }
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     var showStudioVoicePicker by remember { mutableStateOf(false) }
+    var showStudioTonePicker by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -171,6 +177,7 @@ fun PersonaStudioSheetContent(
                     addressOwnerAs = draft.addressOwnerAs,
                     voiceName = draft.voiceName,
                     activateNow = true,
+                    tonePresetId = draft.tonePresetId,
                     toneTags = draft.toneTags,
                     replyLength = draft.replyLength,
                     aiDisclosure = draft.aiDisclosure,
@@ -243,19 +250,33 @@ fun PersonaStudioSheetContent(
 
         val studioActivePersona = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
         val studioCurrentVoice = AiVaultStore.effectiveVoiceName(context, studioActivePersona)
+        val studioActiveTone = AiVaultStore.tonePresetFor(studioActivePersona.tonePresetId)
         GeminiVoicePickerCard(
             title = "Voice",
             selectedVoiceId = studioCurrentVoice,
             ownerName = settings.ownerName,
             onOpenPicker = { showStudioVoicePicker = true },
         )
+        PilotGroup {
+            PilotRow(
+                title = "Tone",
+                icon = Icons.Outlined.RecordVoiceOver,
+                value = studioActiveTone.label,
+                detail = studioActiveTone.tagline,
+                divider = false,
+            ) {
+                showStudioTonePicker = true
+            }
+        }
 
         PilotGroup {
             personas.forEachIndexed { index, persona ->
                 val voice = AiSettingsStore.voiceDisplayLabel(AiVaultStore.effectiveVoiceName(context, persona))
+                val tone = AiVaultStore.tonePresetFor(persona.tonePresetId)
                 PilotRow(
                     title = persona.name, icon = Icons.Outlined.AutoAwesome, selected = persona.id == activePersonaId,
-                    detail = "$voice · ${persona.defaultLanguage.label}", divider = index != personas.lastIndex,
+                    detail = "$voice · ${tone.label} · ${persona.defaultLanguage.label}",
+                    divider = index != personas.lastIndex,
                 ) {
                     onSwitchPersona(persona.id)
                     feedbackBanner = null
@@ -414,6 +435,9 @@ fun PersonaStudioSheetContent(
 
     if (showStudioVoicePicker) {
         val studioVoiceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val activeToneNow = AiVaultStore.tonePresetFor(
+            (personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA).tonePresetId,
+        )
         RelayModalBottomSheet(
             onDismissRequest = { showStudioVoicePicker = false },
             sheetState = studioVoiceSheetState,
@@ -428,6 +452,40 @@ fun PersonaStudioSheetContent(
                     feedbackBanner = "Voice changed to ${AiSettingsStore.voiceDisplayLabel(updated)}"
                 },
                 onDismiss = { showStudioVoicePicker = false },
+                initialTonePresetId = activeToneNow.id,
+                onSelectTonePreset = { chosenTone ->
+                    val updatedTone = AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
+                    feedbackBanner = "Tone changed to ${updatedTone.label}"
+                },
+            )
+        }
+    }
+
+    if (showStudioTonePicker) {
+        val toneSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val activeObj = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
+        RelayModalBottomSheet(
+            onDismissRequest = { showStudioTonePicker = false },
+            sheetState = toneSheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            TonePresetPickerSheetContent(
+                selectedTonePresetId = activeObj.tonePresetId,
+                activeVoiceId = AiVaultStore.effectiveVoiceName(context, activeObj),
+                ownerName = settings.ownerName,
+                onSelectTonePreset = { chosenTone ->
+                    val updatedTone = AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
+                    feedbackBanner = "Tone changed to ${updatedTone.label}"
+                },
+                onSelectVoice = { chosenVoice ->
+                    val updatedVoice = AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
+                    feedbackBanner = "Voice changed to ${AiSettingsStore.voiceDisplayLabel(updatedVoice)}"
+                },
+                onOpenVoicePicker = {
+                    showStudioTonePicker = false
+                    showStudioVoicePicker = true
+                },
+                onDismiss = { showStudioTonePicker = false },
             )
         }
     }
@@ -440,6 +498,7 @@ private data class PersonaDraftState(
     val callerStylePrompt: String,
     val defaultLanguage: GroupLanguage,
     val voiceName: String,
+    val tonePresetId: String,
     val toneTags: List<String>,
     val replyLength: ReplyLength,
     val aiDisclosure: AiDisclosureMode,
@@ -477,6 +536,9 @@ private fun PersonaEditorView(
     var customCallerEnabled by remember(initial) { mutableStateOf(initial?.customCallerPersonaEnabled ?: false) }
     var defaultLang by remember(initial) { mutableStateOf(initial?.defaultLanguage ?: GroupLanguage.ADAPTIVE) }
     var voiceName by remember(initial) { mutableStateOf(initial?.voiceName ?: "Charon") }
+    var tonePresetId by remember(initial) {
+        mutableStateOf(initial?.tonePresetId ?: AiVaultStore.DEFAULT_TONE_PRESET_ID)
+    }
     var toneTags by remember(initial) { mutableStateOf(initial?.toneTags ?: listOf("Warm", "Crisp")) }
     var replyLength by remember(initial) { mutableStateOf(initial?.replyLength ?: ReplyLength.BALANCED) }
     var aiDisclosure by remember(initial) { mutableStateOf(initial?.aiDisclosure ?: AiDisclosureMode.ADAPTIVE) }
@@ -493,6 +555,7 @@ private fun PersonaEditorView(
         callerStylePrompt = callerPromptInput.trim().ifEmpty { ownerPromptInput.trim() },
         defaultLanguage = defaultLang,
         voiceName = voiceName,
+        tonePresetId = tonePresetId,
         toneTags = toneTags,
         replyLength = replyLength,
         aiDisclosure = aiDisclosure,
@@ -639,6 +702,21 @@ private fun PersonaEditorView(
             ownerName = ownerName,
             onOpenPicker = { showEditorVoicePicker = true },
         )
+
+        StudioFieldLabel("Tone Preset")
+        RelayFlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            AiVaultStore.TONE_PRESET_CATALOG.forEach { preset ->
+                StudioSelectableChip(
+                    label = preset.label,
+                    selected = tonePresetId == preset.id,
+                    onClick = { tonePresetId = preset.id },
+                )
+            }
+        }
 
         StudioFieldLabel("Language Style")
         Row(
@@ -845,6 +923,8 @@ private fun PersonaEditorView(
                 activePersonaLabel = nameInput.ifBlank { "this persona" },
                 onSelectVoice = { picked -> voiceName = picked },
                 onDismiss = { showEditorVoicePicker = false },
+                initialTonePresetId = tonePresetId,
+                onSelectTonePreset = { pickedTone -> tonePresetId = pickedTone },
             )
         }
     }
@@ -861,8 +941,23 @@ internal fun CallerRuleOptions(
     selectedLang: GroupLanguage?,
     onLanguage: (GroupLanguage?) -> Unit,
     allowDefaultLanguage: Boolean,
+    selectedTonePresetId: String? = null,
+    onTonePreset: ((String?) -> Unit)? = null,
+    inheritedToneLabel: String = "Use default",
+    selectedVoiceName: String? = null,
+    onVoiceName: ((String?) -> Unit)? = null,
+    inheritedVoiceLabel: String = "Use default",
+    previewOwnerName: String = "Owner",
     speakingStyle: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val previewState by GeminiTtsPreviewClient.previewState.collectAsStateWithLifecycle()
+    val ownerFirst = remember(previewOwnerName) {
+        AiSettingsStore.extractFirstName(previewOwnerName) ?: previewOwnerName.ifBlank { "there" }
+    }
+    DisposableEffect(Unit) {
+        onDispose { GeminiTtsPreviewClient.stop() }
+    }
     val modes = AssistantMode.entries.filter { it != AssistantMode.OFF }
     var expanded by remember { mutableStateOf<String?>(null) }
     var selectedPolicyMode by remember { mutableStateOf<AssistantMode?>(null) }
@@ -888,6 +983,93 @@ internal fun CallerRuleOptions(
 
     PilotHeading("Personalise")
     PilotGroup {
+        if (onTonePreset != null) {
+            val toneValue = selectedTonePresetId?.let { AiVaultStore.tonePresetFor(it).label } ?: inheritedToneLabel
+            PilotRow("Tone preset", Icons.Outlined.RecordVoiceOver, toneValue) { toggle("tone") }
+            if (expanded == "tone") {
+                PilotRow("Use default", Icons.Outlined.RecordVoiceOver, selected = selectedTonePresetId == null) {
+                    onTonePreset(null)
+                    expanded = null
+                }
+                AiVaultStore.TONE_PRESET_CATALOG.forEach { preset ->
+                    PilotRow(
+                        title = preset.label,
+                        icon = Icons.Outlined.RecordVoiceOver,
+                        detail = preset.tagline,
+                        selected = selectedTonePresetId.equals(preset.id, ignoreCase = true),
+                    ) {
+                        onTonePreset(preset.id)
+                        expanded = null
+                    }
+                }
+            }
+        }
+        if (onVoiceName != null) {
+            val voiceValue = selectedVoiceName?.let { AiSettingsStore.voiceDisplayLabel(it) } ?: inheritedVoiceLabel
+            PilotRow("Voice", Icons.Outlined.GraphicEq, voiceValue) { toggle("voice") }
+            if (expanded == "voice") {
+                PilotRow("Use default", Icons.Outlined.GraphicEq, selected = selectedVoiceName == null) {
+                    GeminiTtsPreviewClient.stop()
+                    onVoiceName(null)
+                    expanded = null
+                }
+                val toneForPreview = selectedTonePresetId?.let { AiVaultStore.tonePresetFor(it) }
+                AiSettingsStore.VOICE_CATALOG.forEach { voiceOpt ->
+                    val vLabel = AiSettingsStore.voiceDisplayLabel(voiceOpt.id)
+                    val isPlaying = previewState.activeVoiceId.equals(voiceOpt.id, ignoreCase = true) &&
+                        (previewState.isLoading || previewState.isPlaying)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (isPlaying) {
+                                    GeminiTtsPreviewClient.stop()
+                                } else {
+                                    val line = (toneForPreview?.sampleDialogue ?: voiceOpt.sampleDialogue)
+                                        .replace("{owner}", ownerFirst)
+                                    val locale = if (toneForPreview?.id == "respectful") {
+                                        Locale.forLanguageTag("en-IN")
+                                    } else {
+                                        Locale.UK
+                                    }
+                                    GeminiTtsPreviewClient.speakPreview(
+                                        context = context,
+                                        text = line,
+                                        voiceName = voiceOpt.id,
+                                        fallbackLocale = locale,
+                                    )
+                                }
+                            },
+                        ) {
+                            if (isPlaying && previewState.isLoading) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (isPlaying) "Stop $vLabel" else "Preview $vLabel",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            PilotRow(
+                                title = vLabel,
+                                icon = Icons.Outlined.GraphicEq,
+                                selected = selectedVoiceName.equals(voiceOpt.id, ignoreCase = true),
+                            ) {
+                                GeminiTtsPreviewClient.stop()
+                                onVoiceName(voiceOpt.id)
+                                expanded = null
+                            }
+                        }
+                    }
+                }
+            }
+        }
         val personality = personas.firstOrNull { it.id == selectedPersonaId }
         PilotRow("Personality", Icons.Outlined.PersonOutline, personality?.name ?: "Use default") { toggle("personality") }
         if (expanded == "personality") {
@@ -971,10 +1153,14 @@ fun ContactPersonaOverrideSheetContent(
     onResetToInherited: () -> Unit,
     onDismiss: () -> Unit,
     onSaveModePolicies: (Map<AssistantMode, GroupCallAction>) -> Unit = {},
+    onSaveToneAndVoice: (tonePresetId: String?, voiceName: String?) -> Unit = { _, _ -> },
     applyTopBarInsets: Boolean = true,
 ) {
+    val context = LocalContext.current
     val existing = resolvedProfile.contactOverride
     var selectedPersonaId by remember(existing) { mutableStateOf(existing?.assignedPersonaId) }
+    var selectedTonePresetId by remember(existing) { mutableStateOf(existing?.tonePresetId) }
+    var selectedVoiceName by remember(existing) { mutableStateOf(existing?.voiceName) }
     var selectedLang by remember(existing) { mutableStateOf(existing?.defaultLanguage) }
     var modePolicies by remember(existing) { mutableStateOf(existing?.modePolicies.orEmpty()) }
     var toneTags by remember(existing) { mutableStateOf(existing?.toneTags.orEmpty()) }
@@ -983,6 +1169,13 @@ fun ContactPersonaOverrideSheetContent(
     var tonePromptInput by remember(existing) { mutableStateOf(existing?.tonePrompt.orEmpty()) }
     var greetingInput by remember(existing) { mutableStateOf(existing?.customGreeting.orEmpty()) }
     var avoidRulesInput by remember(existing) { mutableStateOf(existing?.avoidRules?.joinToString(", ").orEmpty()) }
+    val ownerName = remember(context) { AiSettingsStore.ensureLoaded(context).ownerName }
+    val inheritedToneLabel = resolvedProfile.callerGroup?.tonePresetId?.let {
+        "${resolvedProfile.callerGroup.name} (${AiVaultStore.tonePresetFor(it).label})"
+    } ?: "Use default (${resolvedProfile.effectiveTonePreset.label})"
+    val inheritedVoiceLabel = resolvedProfile.callerGroup?.voiceName?.let {
+        "${resolvedProfile.callerGroup.name} (${AiSettingsStore.voiceDisplayLabel(it)})"
+    } ?: "Use default (${AiSettingsStore.voiceDisplayLabel(resolvedProfile.effectiveVoiceName)})"
 
     val labelName = contactName.ifBlank { phoneNumber.ifBlank { "Contact" } }
 
@@ -1044,6 +1237,13 @@ fun ContactPersonaOverrideSheetContent(
             selectedLang = selectedLang,
             onLanguage = { selectedLang = it },
             allowDefaultLanguage = true,
+            selectedTonePresetId = selectedTonePresetId,
+            onTonePreset = { selectedTonePresetId = it },
+            inheritedToneLabel = inheritedToneLabel,
+            selectedVoiceName = selectedVoiceName,
+            onVoiceName = { selectedVoiceName = it },
+            inheritedVoiceLabel = inheritedVoiceLabel,
+            previewOwnerName = ownerName,
         ) {
             StudioFieldLabel("Tone")
             StudioToneTagRows(
@@ -1140,6 +1340,7 @@ fun ContactPersonaOverrideSheetContent(
             Button(
                 onClick = {
                     onSaveModePolicies(modePolicies)
+                    onSaveToneAndVoice(selectedTonePresetId, selectedVoiceName)
                     onSave(
                         selectedPersonaId,
                         selectedLang,

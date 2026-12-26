@@ -111,6 +111,8 @@ object AiCommandAndSummaryClient {
             val handoffPriority: String? = null,
             val modePolicies: Map<AssistantMode, GroupCallAction>? = null,
             val assignedPersonaName: String? = null,
+            val tonePresetId: String? = null,
+            val voiceName: String? = null,
             val toneTags: List<String>? = null,
             val replyLength: ReplyLength? = null,
             val aiDisclosure: AiDisclosureMode? = null,
@@ -123,6 +125,8 @@ object AiCommandAndSummaryClient {
             val contactName: String,
             val phoneNumber: String? = null,
             val personaName: String? = null,
+            val tonePresetId: String? = null,
+            val voiceName: String? = null,
             val defaultLanguage: GroupLanguage? = null,
             val tonePrompt: String? = null,
             val toneTags: List<String>? = null,
@@ -456,6 +460,7 @@ object AiCommandAndSummaryClient {
         val combinedHintQuery = (chatHistory.takeLast(4).map { it.text } + clean).joinToString(" ")
         val contactHints = buildContactHints(combinedHintQuery, allContacts)
         val activePersona = AiVaultStore.getActivePersona(appCtx)
+        val activeTone = AiVaultStore.effectiveTonePreset(appCtx, activePersona)
         val personasSummary = AiVaultStore.personas.value.joinToString("\n") { p ->
             "- name=${p.name} (active=${p.id == activePersona.id}, lockedDefault=${p.isLockedDefault}, ownerCall='${p.addressOwnerAs}', lang=${p.defaultLanguage.name}): ownerStyle='${p.ownerStylePrompt}'"
         }
@@ -497,6 +502,7 @@ object AiCommandAndSummaryClient {
         val systemInstruction = buildString {
             appendLine("You are ${activePersona.name}, ${settings.ownerName}'s loyal, hyper-capable personal Jarvis AI companion inside CallPilot.")
             appendLine("Active Owner-Facing Persona: ${activePersona.ownerStylePrompt}")
+            appendLine("Active Tone Preset (${activeTone.label}): ${activeTone.promptDirective}")
             appendLine("Address the owner as '${activePersona.addressOwnerAs}'. Respond in 1 to 3 crisp, witty, effortless sentences in character unless asked for detail.")
             appendLine("Context: Multi-turn agentic text/voice assistant for CallPilot (Android dialer, call screening, call log, AI calls, contacts, SMS/WhatsApp, training).")
             appendLine("Current IST time: ${AiSettingsStore.nowIstString()} (epochMs=$nowMs). Active mode: ${activePreset.name}. Call shields: BlockUnknown=${bc.blockUnknownNumbers}, BlockHidden=${bc.blockHiddenNumbers}, Block140Spam=${cfg.block140Telemarketers}.")
@@ -961,6 +967,8 @@ object AiCommandAndSummaryClient {
                         handoffPriority = action.handoffPriority,
                         modePolicies = action.modePolicies,
                         assignedPersonaId = assignedId,
+                        tonePresetId = action.tonePresetId,
+                        voiceName = action.voiceName,
                         toneTags = action.toneTags,
                         replyLength = action.replyLength,
                         aiDisclosure = action.aiDisclosure,
@@ -986,6 +994,8 @@ object AiCommandAndSummaryClient {
                             contactName = resolvedName,
                             phoneNumber = resolvedPhone,
                             assignedPersonaId = matchedPersona?.id,
+                            tonePresetId = action.tonePresetId,
+                            voiceName = action.voiceName,
                             defaultLanguage = action.defaultLanguage,
                             tonePrompt = action.tonePrompt,
                             toneTags = action.toneTags,
@@ -1812,6 +1822,10 @@ object AiCommandAndSummaryClient {
                                     assignedPersonaName = a.optString("assignedPersonaName", "").trim()
                                         .ifEmpty { a.optString("personaName", "").trim() }
                                         .takeIf { it.isNotEmpty() },
+                                    tonePresetId = a.optString("tonePreset", "").trim()
+                                        .ifEmpty { a.optString("tonePresetId", "").trim() }
+                                        .takeIf { it.isNotEmpty() },
+                                    voiceName = a.optString("voiceName", "").trim().takeIf { it.isNotEmpty() },
                                     toneTags = parseStringListOrNull(a, "toneTags"),
                                     replyLength = parseReplyLengthOrNull(a),
                                     aiDisclosure = parseAiDisclosureOrNull(a),
@@ -1838,6 +1852,10 @@ object AiCommandAndSummaryClient {
                                     personaName = a.optString("assignedPersonaName", "").trim()
                                         .ifEmpty { a.optString("personaName", "").trim() }
                                         .takeIf { it.isNotEmpty() },
+                                    tonePresetId = a.optString("tonePreset", "").trim()
+                                        .ifEmpty { a.optString("tonePresetId", "").trim() }
+                                        .takeIf { it.isNotEmpty() },
+                                    voiceName = a.optString("voiceName", "").trim().takeIf { it.isNotEmpty() },
                                     defaultLanguage = parseGroupLanguageOrNull(a),
                                     tonePrompt = a.optString("tonePrompt", "").trim()
                                         .ifEmpty { a.optString("instruction", "").trim() }

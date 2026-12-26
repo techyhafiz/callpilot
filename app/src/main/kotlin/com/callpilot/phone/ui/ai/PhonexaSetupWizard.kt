@@ -153,6 +153,7 @@ fun PhonexaSetupWizardSheetContent(
     var voice by rememberSaveable(profileId) {
         mutableStateOf(if (chosen.isLockedDefault) settings.voiceName else chosen.voiceName)
     }
+    var tonePresetId by rememberSaveable(profileId) { mutableStateOf(chosen.tonePresetId) }
     val groups by AiVaultStore.callerGroups.collectAsState()
     val templates = AiVaultStore.COMMON_GROUP_TEMPLATES
     val priority = remember { mutableStateMapOf<String, Boolean>() }
@@ -233,6 +234,7 @@ fun PhonexaSetupWizardSheetContent(
                         if (chosen.id == active.id) settings.customInstructions else chosen.ownerStylePrompt,
                     )
                     AiVaultStore.updateActivePersonaVoice(context, voice)
+                    AiVaultStore.updateActivePersonaTonePreset(context, tonePresetId)
                     AiVaultStore.updateActivePersonaLanguage(context, language)
                     val missing = templates.filter { tpl -> groups.none { it.name.equals(tpl.name, true) } }
                         .map { it.name }.toSet()
@@ -326,6 +328,11 @@ fun PhonexaSetupWizardSheetContent(
                     PilotGroup {
                         PilotRow("Your name", Icons.Outlined.Person, owner.ifBlank { "Add" }) { sheet = "name" }
                         PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(voice)) { sheet = "voice" }
+                        PilotRow(
+                            "Tone",
+                            Icons.Outlined.RecordVoiceOver,
+                            AiVaultStore.tonePresetFor(tonePresetId).label,
+                        ) { sheet = "tone" }
                         PilotRow("Personality", Icons.Outlined.Psychology, chosen.name) { sheet = "style" }
                         PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label, divider = false) { sheet = "language" }
                     }
@@ -411,7 +418,29 @@ fun PhonexaSetupWizardSheetContent(
         }
         "voice" -> RelayModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface) {
-            GeminiVoicePickerSheetContent(voice, owner, { voice = it }, close)
+            GeminiVoicePickerSheetContent(
+                initialVoiceId = voice,
+                ownerName = owner,
+                onSelectVoice = { voice = it },
+                onDismiss = close,
+                initialTonePresetId = tonePresetId,
+                onSelectTonePreset = { tonePresetId = it },
+            )
+        }
+        "tone" -> RelayModalBottomSheet(
+            onDismissRequest = close,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            TonePresetPickerSheetContent(
+                selectedTonePresetId = tonePresetId,
+                activeVoiceId = voice,
+                ownerName = owner,
+                onSelectTonePreset = { tonePresetId = it },
+                onSelectVoice = { voice = it },
+                onOpenVoicePicker = { sheet = "voice" },
+                onDismiss = close,
+            )
         }
         "style" -> PilotSheet("Personality", close) {
             PilotGroup {

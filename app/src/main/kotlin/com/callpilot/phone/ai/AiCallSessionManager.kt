@@ -2110,6 +2110,8 @@ object AiCallSessionManager {
             ResolvedCallProfile(
                 persona = globalPersona,
                 sourceLabel = "Active: ${globalPersona.name}",
+                effectiveTonePreset = AiVaultStore.effectiveTonePreset(appCtx, globalPersona),
+                effectiveVoiceName = AiVaultStore.effectiveVoiceName(appCtx, globalPersona),
             )
         } else {
             AiVaultStore.resolveEffectiveCallProfile(
@@ -2137,7 +2139,12 @@ object AiCallSessionManager {
             priorSummaries = resolvedProfile.priorSummaries,
             trainingRules = AiVaultStore.activeTrainingRulesForLiveCalls(appCtx),
         )
-        val resolvedVoiceName = AiVaultStore.effectiveVoiceName(appCtx, activePersona)
+        val resolvedVoiceName = AiVaultStore.effectiveVoiceName(
+            context = appCtx,
+            persona = activePersona,
+            callerGroup = resolvedProfile.callerGroup,
+            contactOverride = resolvedProfile.contactOverride,
+        )
         val useServerTelephonyVad = !isSelfCall && !isTestBench
         serverTelephonyVadActive = useServerTelephonyVad
         return voiceClient.startSession(

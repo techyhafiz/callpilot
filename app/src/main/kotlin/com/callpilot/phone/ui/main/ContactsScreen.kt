@@ -357,6 +357,10 @@ fun ContactsScreen(
                         modePolicies = updated.modePolicies,
                         assignedPersonaId = updated.assignedPersonaId,
                         clearAssignedPersona = updated.assignedPersonaId == null,
+                        tonePresetId = updated.tonePresetId,
+                        clearTonePreset = updated.tonePresetId == null,
+                        voiceName = updated.voiceName,
+                        clearVoiceName = updated.voiceName == null,
                         toneTags = updated.toneTags,
                         replyLength = updated.replyLength,
                         clearReplyLength = updated.replyLength == null,
@@ -457,6 +461,12 @@ private fun GroupAiPolicyCard(
                 if (!assignedPersonaName.isNullOrBlank()) {
                     PolicyChip("Persona: $assignedPersonaName")
                 }
+                group.tonePresetId?.let { tid ->
+                    PolicyChip("Tone: ${AiVaultStore.tonePresetFor(tid).label}")
+                }
+                group.voiceName?.let { vid ->
+                    PolicyChip("Voice: ${AiSettingsStore.voiceDisplayLabel(vid)}")
+                }
                 PolicyChip("Language: ${group.defaultLanguage.label}")
                 PolicyChip("Busy mode: ${busyPolicy.label}")
                 group.replyLength?.let { PolicyChip(it.label) }
@@ -531,6 +541,8 @@ private fun EditGroupRuleSheetContent(
 ) {
     val context = LocalContext.current
     var selectedPersonaId by remember(group.id) { mutableStateOf(group.assignedPersonaId) }
+    var selectedTonePresetId by remember(group.id) { mutableStateOf(group.tonePresetId) }
+    var selectedVoiceName by remember(group.id) { mutableStateOf(group.voiceName) }
     var selectedLang by remember(group.id) { mutableStateOf(group.defaultLanguage) }
     var modePolicies by remember(group.id) { mutableStateOf(group.modePolicies) }
     var toneTags by remember(group.id) { mutableStateOf(group.toneTags) }
@@ -603,6 +615,11 @@ private fun EditGroupRuleSheetContent(
             selectedLang = selectedLang,
             onLanguage = { if (it != null) selectedLang = it },
             allowDefaultLanguage = false,
+            selectedTonePresetId = selectedTonePresetId,
+            onTonePreset = { selectedTonePresetId = it },
+            selectedVoiceName = selectedVoiceName,
+            onVoiceName = { selectedVoiceName = it },
+            previewOwnerName = ownerName,
         ) {
             StudioFieldLabel("Tone")
             StudioToneTagRows(
@@ -738,6 +755,8 @@ private fun EditGroupRuleSheetContent(
                     onSave(
                         group.copy(
                             assignedPersonaId = selectedPersonaId,
+                            tonePresetId = selectedTonePresetId,
+                            voiceName = selectedVoiceName,
                             defaultLanguage = selectedLang,
                             tonePrompt = toneInput.trim(),
                             toneTags = toneTags,

@@ -900,6 +900,12 @@ class ContactDetailsActivity : SimpleActivity() {
                     var latestModePolicies by remember(personaProfile) {
                         mutableStateOf(personaProfile.contactOverride?.modePolicies.orEmpty())
                     }
+                    var latestTonePresetId by remember(personaProfile) {
+                        mutableStateOf(personaProfile.contactOverride?.tonePresetId)
+                    }
+                    var latestVoiceName by remember(personaProfile) {
+                        mutableStateOf(personaProfile.contactOverride?.voiceName)
+                    }
                     ContactPersonaOverrideSheetContent(
                         contactName = contactName.ifBlank { primaryNumber },
                         phoneNumber = primaryNumber,
@@ -915,6 +921,10 @@ class ContactDetailsActivity : SimpleActivity() {
                                 phoneNumber = primaryNumber,
                                 assignedPersonaId = assignedPersonaId,
                                 clearAssignedPersona = assignedPersonaId == null,
+                                tonePresetId = latestTonePresetId,
+                                clearTonePreset = latestTonePresetId == null,
+                                voiceName = latestVoiceName,
+                                clearVoiceName = latestVoiceName == null,
                                 defaultLanguage = defaultLanguage,
                                 clearDefaultLanguage = defaultLanguage == null,
                                 tonePrompt = tonePrompt,
@@ -935,6 +945,10 @@ class ContactDetailsActivity : SimpleActivity() {
                         },
                         onDismiss = { closeAiPersonaSheet() },
                         onSaveModePolicies = { latestModePolicies = it },
+                        onSaveToneAndVoice = { toneId, voiceId ->
+                            latestTonePresetId = toneId
+                            latestVoiceName = voiceId
+                        },
                     )
                 } else {
                     profile?.let { person ->

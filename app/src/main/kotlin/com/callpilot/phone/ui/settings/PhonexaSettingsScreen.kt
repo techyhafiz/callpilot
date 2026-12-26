@@ -84,6 +84,7 @@ import com.callpilot.phone.ui.ai.AiMicWavTestBenchSheetContent
 import com.callpilot.phone.ui.ai.AiSetupAndPersonaSheetContent
 import com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent
 import com.callpilot.phone.ui.ai.PersonaStudioSheetContent
+import com.callpilot.phone.ui.ai.TonePresetPickerSheetContent
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayDimens
@@ -221,14 +222,18 @@ fun PhonexaSettingsScreen(
     var focusPersonaSectionOnSetup by remember { mutableStateOf(false) }
     var showPersonaStudioSheet by remember { mutableStateOf(false) }
     var showVoicePickerSheet by remember { mutableStateOf(false) }
+    var showTonePickerSheet by remember { mutableStateOf(false) }
     var showTestBenchSheet by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activePage != SettingsGroupPage.ROOT) {
         activePage = SettingsGroupPage.ROOT
     }
 
-    val activePersonaName = personas.firstOrNull { it.id == activePersonaId }?.name ?: aiSettings.assistantName.ifBlank { "Jarvis" }
-    val resolvedVoiceLabel = AiSettingsStore.voiceDisplayLabel(AiVaultStore.effectiveVoiceName(context))
+    val activePersonaObj = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
+    val activePersonaName = activePersonaObj.name.ifBlank { aiSettings.assistantName.ifBlank { "Jarvis" } }
+    val activeVoiceId = AiVaultStore.effectiveVoiceName(context, activePersonaObj)
+    val resolvedVoiceLabel = AiSettingsStore.voiceDisplayLabel(activeVoiceId)
+    val activeTone = AiVaultStore.tonePresetFor(activePersonaObj.tonePresetId)
     val bridgeBroken = bridgeState.status == com.callpilot.phone.ai.bridge.BridgeStatus.ERROR ||
         !bridgeState.errorMessage.isNullOrBlank() ||
         (bridgeState.daemonRunning && !bridgeState.isInterceptable)
@@ -328,6 +333,7 @@ fun PhonexaSettingsScreen(
                         if (needle.isNotEmpty()) {
                             val shortcuts = listOf<Pair<String, () -> Unit>>(
                                 "Voice" to { showVoicePickerSheet = true },
+                                "Tone" to { showTonePickerSheet = true },
                                 "Personality" to { showPersonaStudioSheet = true },
                                 "Jarvis language" to { showLanguage = true },
                                 "Dictionary" to onOpenAiDictionary,
@@ -355,7 +361,8 @@ fun PhonexaSettingsScreen(
                                 PilotGroup {
                                     visible.forEachIndexed { i, page ->
                                         val summary = when (page) {
-                                            SettingsGroupPage.JARVIS_PERSONAS -> "$activePersonaName · $resolvedVoiceLabel · ${language.label}"
+                                            SettingsGroupPage.JARVIS_PERSONAS ->
+                                                "$activePersonaName · ${activeTone.label} · $resolvedVoiceLabel"
                                             SettingsGroupPage.SPAM_BLOCKING -> if (activeBlockCount > 0) "$activeBlockCount filters on · Blocked numbers" else page.pageSubtitle
                                             SettingsGroupPage.CALLING_DIALER -> if (snapshot.isDefaultDialer) "Default phone · Keypad and recordings" else page.pageSubtitle
                                             else -> page.pageSubtitle
@@ -372,6 +379,11 @@ fun PhonexaSettingsScreen(
                         item(key = "jarvis_persona_voice") {
                             PilotGroup {
                                 PilotRow("Voice", Icons.Outlined.GraphicEq, resolvedVoiceLabel) { showVoicePickerSheet = true }
+                                PilotRow(
+                                    "Tone",
+                                    Icons.Outlined.RecordVoiceOver,
+                                    activeTone.label,
+                                ) { showTonePickerSheet = true }
                                 PilotRow("Personality", Icons.Outlined.Psychology, activePersonaName) { showPersonaStudioSheet = true }
                                 PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label) { showLanguage = true }
                                 PilotRow("Your name", Icons.Outlined.Person, aiSettings.ownerName) {
@@ -889,13 +901,43 @@ fun PhonexaSettingsScreen(
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             GeminiVoicePickerSheetContent(
-                initialVoiceId = AiVaultStore.effectiveVoiceName(context),
+                initialVoiceId = activeVoiceId,
                 ownerName = aiSettings.ownerName,
                 activePersonaLabel = activePersonaName,
                 onSelectVoice = { chosenVoice ->
                     AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
                 },
                 onDismiss = { showVoicePickerSheet = false },
+                initialTonePresetId = activeTone.id,
+                onSelectTonePreset = { chosenTone ->
+                    AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
+                },
+            )
+        }
+    }
+
+    if (showTonePickerSheet) {
+        val toneSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        RelayModalBottomSheet(
+            onDismissRequest = { showTonePickerSheet = false },
+            sheetState = toneSheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            TonePresetPickerSheetContent(
+                selectedTonePresetId = activeTone.id,
+                activeVoiceId = activeVoiceId,
+                ownerName = aiSettings.ownerName,
+                onSelectTonePreset = { chosenTone ->
+                    AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
+                },
+                onSelectVoice = { chosenVoice ->
+                    AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
+                },
+                onOpenVoicePicker = {
+                    showTonePickerSheet = false
+                    showVoicePickerSheet = true
+                },
+                onDismiss = { showTonePickerSheet = false },
             )
         }
     }

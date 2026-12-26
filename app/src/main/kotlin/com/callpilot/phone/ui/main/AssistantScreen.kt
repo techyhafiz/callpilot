@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.layout.*
 import com.callpilot.phone.ai.GroupLanguage
 import com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent
+import com.callpilot.phone.ui.ai.TonePresetPickerSheetContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -468,11 +469,13 @@ fun AssistantScreen(
     var showLanguages by remember { mutableStateOf(false) }
     var showModes by remember { mutableStateOf(false) }
     var showTiming by remember { mutableStateOf(false) }
+    var showTones by remember { mutableStateOf(false) }
     var scheduleLater by remember { mutableStateOf(false) }
     val mode = uiState.assistantMode
     val showAnsweringMode = uiState.showJarvisModeBar || mode != AssistantMode.OFF
     val expiresAt = maxOf(uiState.activeModeExpiresAtMs, modeSchedState.activeExpiresAtMs)
     val activeVoice = if (activePersona.isLockedDefault) aiSettings.voiceName else activePersona.voiceName
+    val activeTone = AiVaultStore.tonePresetFor(activePersona.tonePresetId)
     val openSchedule: (Boolean) -> Unit = { later ->
         scheduleLater = later
         showTiming = false
@@ -550,6 +553,7 @@ fun AssistantScreen(
             PilotHeading("Personalise", "Memory") { showMemorySheet = true }
             PilotGroup {
                 PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(activeVoice)) { showVoices = true }
+                PilotRow("Tone", Icons.Outlined.RecordVoiceOver, activeTone.label) { showTones = true }
                 PilotRow("Personality", Icons.Outlined.Psychology, activePersona.name) { showPersonasSheet = true }
                 PilotRow("Language", Icons.Outlined.Language, if (activePersona.defaultLanguage == GroupLanguage.ADAPTIVE) "Match the caller" else activePersona.defaultLanguage.label, divider = false) { showLanguages = true }
             }
@@ -574,6 +578,28 @@ fun AssistantScreen(
                 initialVoiceId = activeVoice, ownerName = aiSettings.ownerName,
                 onSelectVoice = { AiVaultStore.updateActivePersonaVoice(context, it) },
                 onDismiss = { showVoices = false },
+                initialTonePresetId = activeTone.id,
+                onSelectTonePreset = { AiVaultStore.updateActivePersonaTonePreset(context, it) },
+            )
+        }
+    }
+    if (showTones) {
+        RelayModalBottomSheet(
+            onDismissRequest = { showTones = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            TonePresetPickerSheetContent(
+                selectedTonePresetId = activeTone.id,
+                activeVoiceId = activeVoice,
+                ownerName = aiSettings.ownerName,
+                onSelectTonePreset = { AiVaultStore.updateActivePersonaTonePreset(context, it) },
+                onSelectVoice = { AiVaultStore.updateActivePersonaVoice(context, it) },
+                onOpenVoicePicker = {
+                    showTones = false
+                    showVoices = true
+                },
+                onDismiss = { showTones = false },
             )
         }
     }
@@ -842,6 +868,8 @@ fun AssistantScreen(
                 } else {
                     callerGroups.forEach { grp ->
                         val ringTag = if (grp.modePolicies.values.any { it == com.callpilot.phone.ai.GroupCallAction.RING_DIRECTLY }) " • Ring" else ""
+                        val toneTag = grp.tonePresetId?.let { " • ${AiVaultStore.tonePresetFor(it).label}" }.orEmpty()
+                        val voiceTag = grp.voiceName?.let { " • ${AiSettingsStore.voiceDisplayLabel(it)}" }.orEmpty()
                         Surface(
                             onClick = {
                                 showGroupsQuickSheet = false
@@ -855,8 +883,11 @@ fun AssistantScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                val grpSummary =
+                                    "${grp.name} (${grp.memberNames.size}) • " +
+                                        "${grp.defaultLanguage.label}$toneTag$voiceTag$ringTag"
                                 Text(
-                                    text = "${grp.name} (${grp.memberNames.size}) • ${grp.defaultLanguage.label}$ringTag",
+                                    text = grpSummary,
                                     style = RelayTextTokens.labelMd,
                                     color = MaterialTheme.colorScheme.primary,
                                 )

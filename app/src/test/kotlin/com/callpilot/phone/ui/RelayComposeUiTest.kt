@@ -2455,4 +2455,79 @@ class RelayComposeUiTest {
         assertTrue(!callAudioMuted)
         composeRule.onNodeWithText("Mute call audio on phone: OFF").assertIsDisplayed()
     }
+
+    @Test
+    fun voiceAndTonePickerShowsTonePresetsAlongsideVoicesAndPairsRecommendedVoice() {
+        var pickedVoice: String? = null
+        var pickedTone: String? = null
+        var dismissed = false
+
+        composeRule.setContent {
+            RelayTheme {
+                com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent(
+                    initialVoiceId = "Charon",
+                    ownerName = "Alex",
+                    activePersonaLabel = "Jarvis",
+                    onSelectVoice = { pickedVoice = it },
+                    onDismiss = { dismissed = true },
+                    initialTonePresetId = "balanced",
+                    onSelectTonePreset = { pickedTone = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Voice & tone").assertIsDisplayed()
+        composeRule.onNodeWithText("Tone preset").assertIsDisplayed()
+        composeRule.onNodeWithText("Professional").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("professional", pickedTone)
+
+        composeRule.onNodeWithText("Pair with Bright voice").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("Kore", pickedVoice)
+
+        composeRule.onNodeWithText("Done").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun contactPersonaOverrideSheetSelectsTonePresetAndVoiceOverride() {
+        var savedTone: String? = null
+        var savedVoice: String? = null
+        val profile = com.callpilot.phone.ai.ResolvedCallProfile(
+            persona = AiVaultStore.DEFAULT_JARVIS_PERSONA,
+            sourceLabel = "Inherited: Global • Jarvis",
+        )
+
+        composeRule.setContent {
+            RelayTheme {
+                com.callpilot.phone.ui.ai.ContactPersonaOverrideSheetContent(
+                    contactName = "Boss Raj",
+                    phoneNumber = "+919877700011",
+                    resolvedProfile = profile,
+                    personas = listOf(AiVaultStore.DEFAULT_JARVIS_PERSONA),
+                    onSave = { _, _, _, _, _, _, _, _, _ -> },
+                    onResetToInherited = {},
+                    onDismiss = {},
+                    onSaveToneAndVoice = { tone, voice ->
+                        savedTone = tone
+                        savedVoice = voice
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Tone preset").performScrollTo().performClick()
+        composeRule.onNodeWithText("Professional").performScrollTo().performClick()
+        composeRule.onNodeWithText("Voice").performScrollTo().performClick()
+        composeRule.onNodeWithText("Deep").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save rules").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("professional", savedTone)
+        assertEquals("Fenrir", savedVoice)
+    }
 }

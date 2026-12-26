@@ -61,13 +61,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.ai.AiSettingsStore
+import com.callpilot.phone.ai.AiTonePreset
+import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.GeminiTtsPreviewClient
 import com.callpilot.phone.ai.GeminiVoiceOption
-import com.callpilot.phone.ui.components.RelayAdaptiveButtonRow
+import com.callpilot.phone.ui.components.PilotHeading
 import com.callpilot.phone.ui.components.RelayFlowRow
-import com.callpilot.phone.ui.theme.RelayDimens
 import com.callpilot.phone.ui.theme.RelayTextTokens
-import com.callpilot.phone.ui.theme.RelayTheme
 import java.util.Locale
 
 private enum class VoiceSamplePreset(
@@ -149,15 +149,21 @@ fun GeminiVoicePickerSheetContent(
     onSelectVoice: (String) -> Unit,
     onDismiss: () -> Unit,
     activePersonaLabel: String? = null,
+    initialTonePresetId: String? = null,
+    onSelectTonePreset: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val previewState by GeminiTtsPreviewClient.previewState.collectAsStateWithLifecycle()
     val ownerFirst = remember(ownerName) {
         AiSettingsStore.extractFirstName(ownerName) ?: ownerName.ifBlank { "there" }
     }
+    val showTonePicker = onSelectTonePreset != null
 
     var selectedVoice by remember(initialVoiceId) {
         mutableStateOf(AiSettingsStore.voiceOptionFor(initialVoiceId).id)
+    }
+    var selectedToneId by remember(initialTonePresetId) {
+        mutableStateOf(AiVaultStore.tonePresetFor(initialTonePresetId).id)
     }
     var selectedPreset by remember { mutableStateOf(VoiceSamplePreset.INTRO) }
     var useCustomText by remember { mutableStateOf(false) }
@@ -169,17 +175,21 @@ fun GeminiVoicePickerSheetContent(
         onDispose { GeminiTtsPreviewClient.stop() }
     }
 
-    fun playVoiceSample(opt: GeminiVoiceOption) {
-        val script = if (useCustomText && customLine.isNotBlank()) {
-            customLine.trim()
+    fun playVoiceSample(opt: GeminiVoiceOption, toneOverride: AiTonePreset? = null) {
+        val activeTone = toneOverride ?: if (showTonePicker) {
+            AiVaultStore.tonePresetFor(selectedToneId)
         } else {
-            selectedPreset.buildLine(opt, ownerFirst)
+            null
         }
-        val locale = if (!useCustomText && selectedPreset.isHindiLocale) {
-            Locale.forLanguageTag("en-IN")
-        } else {
-            Locale.UK
+        val script = when {
+            useCustomText && customLine.isNotBlank() -> customLine.trim()
+            selectedPreset == VoiceSamplePreset.INTRO && activeTone != null ->
+                activeTone.sampleDialogue.replace("{owner}", ownerFirst)
+            else -> selectedPreset.buildLine(opt, ownerFirst)
         }
+        val isHindiLine = (!useCustomText && selectedPreset.isHindiLocale) ||
+            (selectedPreset == VoiceSamplePreset.INTRO && activeTone?.id == "respectful")
+        val locale = if (isHindiLine) Locale.forLanguageTag("en-IN") else Locale.UK
         GeminiTtsPreviewClient.speakPreview(
             context = context,
             text = script,
@@ -195,8 +205,45 @@ fun GeminiVoicePickerSheetContent(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Voice", Modifier.weight(1f), style = RelayTextTokens.headlineLg)
+            Text(
+                if (showTonePicker) "Voice & tone" else "Voice",
+                Modifier.weight(1f),
+                style = RelayTextTokens.headlineLg,
+            )
             IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close") }
+        }
+        if (showTonePicker) {
+            val activeTone = AiVaultStore.tonePresetFor(selectedToneId)
+            PilotHeading("Tone preset")
+            TonePresetGroupList(
+                selectedToneId = selectedToneId,
+                activeVoiceId = selectedVoice,
+                previewState = previewState,
+                onSelectTone = { preset ->
+                    GeminiTtsPreviewClient.stop()
+                    selectedToneId = preset.id
+                    onSelectTonePreset(preset.id)
+                },
+                onPreviewTone = { preset ->
+                    val voiceOpt = AiSettingsStore.voiceOptionFor(selectedVoice)
+                    playVoiceSample(voiceOpt, toneOverride = preset)
+                },
+            )
+            if (!activeTone.recommendedVoiceId.equals(selectedVoice, ignoreCase = true)) {
+                val recLabel = AiSettingsStore.voiceDisplayLabel(activeTone.recommendedVoiceId)
+                OutlinedButton(
+                    onClick = {
+                        GeminiTtsPreviewClient.stop()
+                        selectedVoice = activeTone.recommendedVoiceId
+                        onSelectVoice(activeTone.recommendedVoiceId)
+                        playVoiceSample(AiSettingsStore.voiceOptionFor(activeTone.recommendedVoiceId), activeTone)
+                    },
+                    shape = CircleShape,
+                ) {
+                    Text("Pair with $recLabel voice", style = RelayTextTokens.labelMd)
+                }
+            }
+            PilotHeading("Voice")
         }
         PilotGroup {
             AiSettingsStore.VOICE_CATALOG.forEachIndexed { index, voice ->
@@ -206,28 +253,40 @@ fun GeminiVoicePickerSheetContent(
                     (previewState.isLoading || previewState.isPlaying)
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(if (picked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .background(
+                            if (picked) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                        )
                         .selectable(picked, role = Role.RadioButton) {
                             GeminiTtsPreviewClient.stop()
                             selectedVoice = voice.id
                             onSelectVoice(voice.id)
-                            onDismiss()
+                            if (!showTonePicker) onDismiss()
                         }
                         .padding(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     IconButton(onClick = { if (playing) GeminiTtsPreviewClient.stop() else playVoiceSample(voice) }) {
-                        if (playing && previewState.isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(
-                            if (playing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                            if (playing) "Stop $label" else "Preview $label", tint = MaterialTheme.colorScheme.primary,
-                        )
+                        if (playing && previewState.isLoading) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                if (playing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                if (playing) "Stop $label" else "Preview $label",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                     Text(label, Modifier.weight(1f), style = RelayTextTokens.titleMd)
                     if (picked) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
                 }
-                if (index < AiSettingsStore.VOICE_CATALOG.lastIndex) HorizontalDivider(Modifier.padding(start = 62.dp))
+                if (index < AiSettingsStore.VOICE_CATALOG.lastIndex) {
+                    HorizontalDivider(Modifier.padding(start = 62.dp))
+                }
             }
         }
         previewState.statusMessage?.takeIf { it.isNotBlank() && !previewState.isPlaying && !previewState.isLoading }?.let {
@@ -251,6 +310,209 @@ fun GeminiVoicePickerSheetContent(
                 value = customLine, onValueChange = { customLine = it.take(240) },
                 label = { Text("Sample text") }, modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (showTonePicker) {
+            Text(
+                "You can also override tone and voice per contact or caller group.",
+                style = RelayTextTokens.bodySm,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = {
+                    GeminiTtsPreviewClient.stop()
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = CircleShape,
+            ) {
+                Text("Done", style = RelayTextTokens.titleMd)
+            }
+        }
+    }
+}
+
+@Composable
+fun TonePresetPickerSheetContent(
+    selectedTonePresetId: String,
+    activeVoiceId: String,
+    ownerName: String,
+    onSelectTonePreset: (String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    onSelectVoice: ((String) -> Unit)? = null,
+    onOpenVoicePicker: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val previewState by GeminiTtsPreviewClient.previewState.collectAsStateWithLifecycle()
+    val ownerFirst = remember(ownerName) {
+        AiSettingsStore.extractFirstName(ownerName) ?: ownerName.ifBlank { "there" }
+    }
+    var currentToneId by remember(selectedTonePresetId) {
+        mutableStateOf(AiVaultStore.tonePresetFor(selectedTonePresetId).id)
+    }
+    var currentVoiceId by remember(activeVoiceId) {
+        mutableStateOf(AiSettingsStore.voiceOptionFor(activeVoiceId).id)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { GeminiTtsPreviewClient.stop() }
+    }
+
+    fun previewTone(preset: AiTonePreset, voiceId: String = currentVoiceId) {
+        val locale = if (preset.id == "respectful") Locale.forLanguageTag("en-IN") else Locale.UK
+        GeminiTtsPreviewClient.speakPreview(
+            context = context,
+            text = preset.sampleDialogue.replace("{owner}", ownerFirst),
+            voiceName = voiceId,
+            fallbackLocale = locale,
+        )
+    }
+
+    val activeTone = AiVaultStore.tonePresetFor(currentToneId)
+    Column(
+        modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Tone", style = RelayTextTokens.headlineLg)
+                Text(
+                    "Speaking style with ${AiSettingsStore.voiceDisplayLabel(currentVoiceId)} voice",
+                    style = RelayTextTokens.bodySm,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close") }
+        }
+        TonePresetGroupList(
+            selectedToneId = currentToneId,
+            activeVoiceId = currentVoiceId,
+            previewState = previewState,
+            onSelectTone = { preset ->
+                GeminiTtsPreviewClient.stop()
+                currentToneId = preset.id
+                onSelectTonePreset(preset.id)
+            },
+            onPreviewTone = { preset -> previewTone(preset) },
+        )
+        if (onSelectVoice != null && !activeTone.recommendedVoiceId.equals(currentVoiceId, ignoreCase = true)) {
+            val recLabel = AiSettingsStore.voiceDisplayLabel(activeTone.recommendedVoiceId)
+            OutlinedButton(
+                onClick = {
+                    GeminiTtsPreviewClient.stop()
+                    currentVoiceId = activeTone.recommendedVoiceId
+                    onSelectVoice(activeTone.recommendedVoiceId)
+                    previewTone(activeTone, activeTone.recommendedVoiceId)
+                },
+                shape = CircleShape,
+            ) {
+                Text("Pair with $recLabel voice", style = RelayTextTokens.labelMd)
+            }
+        }
+        Text(
+            "Contact and caller-group rules can override this default tone anytime.",
+            style = RelayTextTokens.bodySm,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onOpenVoicePicker != null) {
+                OutlinedButton(
+                    onClick = {
+                        GeminiTtsPreviewClient.stop()
+                        onOpenVoicePicker()
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = CircleShape,
+                ) {
+                    Text("Change voice", style = RelayTextTokens.labelLg)
+                }
+            }
+            Button(
+                onClick = {
+                    GeminiTtsPreviewClient.stop()
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = CircleShape,
+            ) {
+                Text("Done", style = RelayTextTokens.labelLg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TonePresetGroupList(
+    selectedToneId: String,
+    activeVoiceId: String,
+    previewState: com.callpilot.phone.ai.VoicePreviewState,
+    onSelectTone: (AiTonePreset) -> Unit,
+    onPreviewTone: (AiTonePreset) -> Unit,
+) {
+    var previewingToneId by remember { mutableStateOf<String?>(null) }
+    val previewBusy = previewState.isLoading || previewState.isPlaying
+    if (!previewBusy && previewingToneId != null) {
+        previewingToneId = null
+    }
+    PilotGroup {
+        AiVaultStore.TONE_PRESET_CATALOG.forEachIndexed { index, preset ->
+            val picked = selectedToneId.equals(preset.id, ignoreCase = true)
+            val playingThis = previewBusy &&
+                previewingToneId == preset.id &&
+                previewState.activeVoiceId.equals(activeVoiceId, ignoreCase = true)
+            val rowBg = if (picked) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(rowBg)
+                    .selectable(picked, role = Role.RadioButton) { onSelectTone(preset) }
+                    .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        if (playingThis) {
+                            previewingToneId = null
+                            GeminiTtsPreviewClient.stop()
+                        } else {
+                            previewingToneId = preset.id
+                            onPreviewTone(preset)
+                        }
+                    },
+                ) {
+                    if (playingThis && previewState.isLoading) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            if (playingThis) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                            if (playingThis) "Stop ${preset.label} tone" else "Preview ${preset.label} tone",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(preset.label, style = RelayTextTokens.titleMd, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        preset.tagline,
+                        style = RelayTextTokens.bodySm,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (picked) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
+            }
+            if (index < AiVaultStore.TONE_PRESET_CATALOG.lastIndex) {
+                HorizontalDivider(Modifier.padding(start = 62.dp))
+            }
         }
     }
 }
