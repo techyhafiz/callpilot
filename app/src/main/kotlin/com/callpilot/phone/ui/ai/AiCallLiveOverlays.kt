@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -133,6 +134,7 @@ fun AiHandlingCallView(
     onSendWhisper: (String) -> Unit,
     onTakeOverCall: () -> Unit,
     onEndCall: () -> Unit,
+    onToggleCallAudioMute: () -> Unit = {},
     isSelfCall: Boolean = false,
     isSpeakerOn: Boolean = true,
     isMicMuted: Boolean = false,
@@ -205,8 +207,19 @@ fun AiHandlingCallView(
                 onEndCall = onEndCall,
             )
         } else if (!isSelfCall) {
-            JarvisPhoneCall(participant, durationText, aiState, indicState, onMinimize, onTakeOverCall, onEndCall,
-                onSendWhisper, onToggleGroqRescue, onToggleIndicHindi)
+            JarvisPhoneCall(
+                participant = participant,
+                duration = durationText,
+                state = aiState,
+                indic = indicState,
+                minimize = onMinimize,
+                takeOver = onTakeOverCall,
+                toggleCallAudioMute = onToggleCallAudioMute,
+                endCall = onEndCall,
+                whisper = onSendWhisper,
+                toggleGroq = onToggleGroqRescue,
+                toggleHindi = onToggleIndicHindi,
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -781,6 +794,7 @@ private fun JarvisPhoneCall(
     indic: IndicModelState,
     minimize: () -> Unit,
     takeOver: () -> Unit,
+    toggleCallAudioMute: () -> Unit,
     endCall: () -> Unit,
     whisper: (String) -> Unit,
     toggleGroq: (Boolean) -> Unit,
@@ -814,7 +828,13 @@ private fun JarvisPhoneCall(
             RelayAvatar(participant.photoUri, participant.displayName, size = 44.dp)
             Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
                 Text(participant.displayName, style = RelayTextTokens.titleLg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (state.isMicMutedByAi) "Your mic is off" else "Check microphone status", style = RelayTextTokens.bodySm)
+                val subtitle = when {
+                    state.isMicMutedByAi && state.isCallAudioMutedByUser -> "Your mic is off · Phone muted"
+                    state.isCallAudioMutedByUser -> "Phone audio muted"
+                    state.isMicMutedByAi -> "Your mic is off"
+                    else -> "Check microphone status"
+                }
+                Text(subtitle, style = RelayTextTokens.bodySm, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(duration, style = RelayTextTokens.monoMd)
             IconButton(onClick = { options = true }) { Icon(Icons.Outlined.MoreHoriz, "Call audio options") }
@@ -822,14 +842,24 @@ private fun JarvisPhoneCall(
         Row(Modifier.fillMaxWidth().background(Color.White.copy(.8f), RoundedCornerShape(18.dp)).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             JarvisOrb(29.dp)
+            val statusMessage = state.errorBanner ?: when {
+                state.isOutboundDialing -> "Waiting for an answer…"
+                state.isCallAudioActive && state.isCallAudioMutedByUser ->
+                    "Jarvis is handling silently · Phone audio muted"
+                state.isCallAudioActive -> "Jarvis is handling the call"
+                else -> "Connecting Jarvis…"
+            }
+            val statusColor = if (state.errorBanner == null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.error
+            }
             Text(
-                state.errorBanner ?: when {
-                    state.isOutboundDialing -> "Waiting for an answer…"
-                    state.isCallAudioActive -> "Jarvis is handling the call"
-                    else -> "Connecting Jarvis…"
-                },
-                style = RelayTextTokens.titleMd, color = if (state.errorBanner == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                statusMessage,
+                style = RelayTextTokens.titleMd,
+                color = statusColor,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(vertical = 8.dp),
@@ -867,13 +897,51 @@ private fun JarvisPhoneCall(
                 }
             },
         )
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalIconButton(
+                onClick = toggleCallAudioMute,
+                modifier = Modifier.size(54.dp),
+                colors = if (state.isCallAudioMutedByUser) {
+                    IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                } else {
+                    IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = RelayTheme.colors.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+            ) {
+                Icon(
+                    imageVector = if (state.isCallAudioMutedByUser) {
+                        Icons.AutoMirrored.Outlined.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Outlined.VolumeUp
+                    },
+                    contentDescription = if (state.isCallAudioMutedByUser) {
+                        "Unmute call audio"
+                    } else {
+                        "Mute call audio"
+                    },
+                )
+            }
             Button(onClick = takeOver, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
                 Icon(Icons.Outlined.Call, null)
                 Text("Take over", Modifier.padding(start = 8.dp), style = RelayTextTokens.titleMd)
             }
-            FilledIconButton(onClick = endCall, modifier = Modifier.size(54.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFE63847), contentColor = Color.White)) {
+            FilledIconButton(
+                onClick = endCall,
+                modifier = Modifier.size(54.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Color(0xFFE63847),
+                    contentColor = Color.White,
+                ),
+            ) {
                 Icon(Icons.Outlined.CallEnd, "End call")
             }
         }
@@ -891,6 +959,11 @@ private fun JarvisPhoneCall(
     if (options) PilotSheet("Call audio", { options = false }) {
         Text(state.statusText, style = RelayTextTokens.bodyLg)
         state.errorBanner?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LiveEngineToggleChip(
+            label = "Mute call audio on phone",
+            enabled = state.isCallAudioMutedByUser,
+            onClick = { toggleCallAudioMute() },
+        )
         LiveEngineToggleChip("Hinglish recognition", state.useGroqRescue, { toggleGroq(!state.useGroqRescue) })
         IndicEngineChip(indicState = indic, useIndicHindi = state.useIndicHindi, readyLabel = "Offline Hindi",
             installLabel = "Get offline Hindi", onToggleIndicHindi = toggleHindi,

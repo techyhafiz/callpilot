@@ -32,6 +32,9 @@ interface IShellService {
     /** Mutes or unmutes the physical handset microphone via IAudioService. */
     void setPhysicalMicMuted(boolean muted) = 7;
 
+    /** Mutes or unmutes the local voice-call output stream (earpiece/speaker) via IAudioService. */
+    void setCallAudioMuted(boolean muted) = 8;
+
     /** Called by Shizuku to destroy the user service. Must terminate the shell process. */
     void destroy() = 16777114;
 }

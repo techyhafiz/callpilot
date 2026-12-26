@@ -156,6 +156,11 @@ object PhonexaShellDaemon {
                 bridge.setPhysicalMicMuted(mute)
                 CommandOutcome("OK")
             }
+            "SET_CALL_AUDIO_MUTE" -> {
+                val mute = arg == "1" || arg.equals("true", ignoreCase = true)
+                bridge.setCallAudioMuted(mute)
+                CommandOutcome("OK")
+            }
             "DIAG_STATS" -> CommandOutcome("OK ${bridge.diagnosticSummary()}")
             "SHUTDOWN" -> {
                 bridge.stopBridge()

@@ -42,6 +42,8 @@ import com.callpilot.phone.recorder.RecorderLog as AppLogger
  *    `getCallUplinkInjectionAudioTrack()` device-sync invalidation).
  *  - Instant barge-in flush (`pause` + `flush` + `play`, ~3 ms).
  *  - Physical microphone mute via `IAudioService.setMicrophoneMute`, always restored on stop/destroy.
+ *  - Local call-audio mute (`STREAM_VOICE_CALL`) via `IAudioService.adjustStreamVolumeWithAttribution`,
+ *    always restored on stop, disconnect, or call end so Take Over / next calls are never left silent.
  */
 class ShellAiCallBridge {
 
@@ -51,6 +53,7 @@ class ShellAiCallBridge {
         const val MSG_BARGE_IN_FLUSH: Byte = 0x03
         const val MSG_CALL_STATE: Byte = 0x04
         const val MSG_SET_MIC_MUTE: Byte = 0x05
+        const val MSG_SET_CALL_AUDIO_MUTED: Byte = 0x06
 
         private const val RX_RATE = 16_000
         private const val TX_RATE = 24_000
@@ -60,12 +63,19 @@ class ShellAiCallBridge {
         private const val CONTENT_TYPE_SPEECH = 1
         private const val GET_DEVICES_OUTPUTS = 2
         private const val MAX_FRAME_BYTES = 1_048_576
+        private const val IAUDIO_MIC_MUTE_ATTR_PARAMS = 4
+        private const val IAUDIO_MIC_MUTE_LEGACY_PARAMS = 3
+        private const val IAUDIO_ADJUST_ATTR_PARAMS = 5
+        private const val IAUDIO_ADJUST_LEGACY_PARAMS = 4
+        private const val IAUDIO_IS_MUTE_PARAMS = 1
+        private const val SHELL_CALLING_PACKAGE = "com.android.shell"
     }
 
     private val running = AtomicBoolean(false)
     private val inCall = AtomicBoolean(false)
     private val callAudioActive = AtomicBoolean(false)
     private val micMutedByUs = AtomicBoolean(false)
+    private val callAudioMutedByUs = AtomicBoolean(false)
     private val txNeedsRebuild = AtomicBoolean(false)
     private val rxNeedsRebuild = AtomicBoolean(false)
     private val txTelephonyBound = AtomicBoolean(false)
@@ -82,13 +92,16 @@ class ShellAiCallBridge {
         "inCall=${inCall.get()} active=${callAudioActive.get()} " +
             "rx=${rxPacketCount.get()} tx=${txPacketCount.get()} " +
             "txRebuilds=${txRebuildCount.get()} rxRebuilds=${rxRebuildCount.get()} " +
-            "telephonyBound=${txTelephonyBound.get()}"
+            "telephonyBound=${txTelephonyBound.get()} callMuted=${callAudioMutedByUs.get()}"
 
     @Volatile
     private var audioManagerObj: Any? = null
 
     @Volatile
     private var originalMicMute = false
+
+    @Volatile
+    private var originalCallAudioMuted = false
 
     @Volatile
     private var serverSocket: LocalServerSocket? = null
@@ -112,6 +125,8 @@ class ShellAiCallBridge {
     private var txTrack: AudioTrack? = null
 
     internal fun isMicMutedByUs(): Boolean = micMutedByUs.get()
+
+    internal fun isCallAudioMutedByUs(): Boolean = callAudioMutedByUs.get()
 
     private val txLock = Any()
     private val txGeneration = AtomicLong(0L)
@@ -237,6 +252,7 @@ class ShellAiCallBridge {
         if (micMutedByUs.compareAndSet(true, false)) {
             setMicMuteInternal(originalMicMute)
         }
+        restoreCallAudioMuteIfNeeded()
         AppLogger.i("ShellAiCallBridge stopped")
     }
 
@@ -275,6 +291,28 @@ class ShellAiCallBridge {
         }
     }
 
+    fun setCallAudioMuted(muted: Boolean) {
+        if (!muted) {
+            // Explicit unmute: always unmute voice-call stream and clear tracking so teardown never re-mutes.
+            callAudioMutedByUs.set(false)
+            originalCallAudioMuted = false
+            setCallAudioMuteInternal(false)
+            return
+        }
+        if (!callAudioMutedByUs.get()) {
+            originalCallAudioMuted = isCallAudioMutedInternal()
+        }
+        if (setCallAudioMuteInternal(true)) {
+            callAudioMutedByUs.set(true)
+        }
+    }
+
+    private fun restoreCallAudioMuteIfNeeded() {
+        if (callAudioMutedByUs.compareAndSet(true, false)) {
+            setCallAudioMuteInternal(originalCallAudioMuted)
+        }
+    }
+
     private fun acceptLoop(server: LocalServerSocket) {
         try {
             while (running.get()) {
@@ -295,6 +333,7 @@ class ShellAiCallBridge {
                     if (micMutedByUs.compareAndSet(true, false)) {
                         setMicMuteInternal(originalMicMute)
                     }
+                    restoreCallAudioMuteIfNeeded()
                     runCatching { socket.close() }
                     if (clientSocket === socket) clientSocket = null
                 }
@@ -303,6 +342,7 @@ class ShellAiCallBridge {
             if (micMutedByUs.compareAndSet(true, false)) {
                 setMicMuteInternal(originalMicMute)
             }
+            restoreCallAudioMuteIfNeeded()
         }
     }
 
@@ -341,6 +381,7 @@ class ShellAiCallBridge {
                     if (micMutedByUs.compareAndSet(true, false)) {
                         setMicMuteInternal(originalMicMute)
                     }
+                    restoreCallAudioMuteIfNeeded()
                     runCatching { socket.close() }
                     if (tcpClientSocket === socket) tcpClientSocket = null
                 }
@@ -349,6 +390,7 @@ class ShellAiCallBridge {
             if (micMutedByUs.compareAndSet(true, false)) {
                 setMicMuteInternal(originalMicMute)
             }
+            restoreCallAudioMuteIfNeeded()
         }
     }
 
@@ -564,6 +606,7 @@ class ShellAiCallBridge {
                                 lastActive = false
                                 inCall.set(false)
                                 inactivePolls = 0
+                                restoreCallAudioMuteIfNeeded()
                                 sendFrame(output, writeLock, MSG_CALL_STATE, byteArrayOf(0))
                                 tearDownStreams()
                             }
@@ -611,6 +654,11 @@ class ShellAiCallBridge {
                     MSG_SET_MIC_MUTE -> {
                         if (payload.isNotEmpty()) {
                             setPhysicalMicMuted(payload[0].toInt() != 0)
+                        }
+                    }
+                    MSG_SET_CALL_AUDIO_MUTED -> {
+                        if (payload.isNotEmpty()) {
+                            setCallAudioMuted(payload[0].toInt() != 0)
                         }
                     }
                 }
@@ -839,26 +887,30 @@ class ShellAiCallBridge {
         }
     }
 
+    private fun getAudioServiceBinderInterface(): Any? {
+        val sm = Class.forName("android.os.ServiceManager")
+        val binder = invoke(sm.getMethod("getService", String::class.java), null, "audio") as? IBinder
+            ?: return null
+        val stub = Class.forName("android.media.IAudioService\$Stub")
+        return invoke(stub.getMethod("asInterface", IBinder::class.java), null, binder)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
     private fun setMicMuteInternal(mute: Boolean): Boolean {
         val serviceOk = try {
-            val sm = Class.forName("android.os.ServiceManager")
-            val binder = invoke(sm.getMethod("getService", String::class.java), null, "audio") as? IBinder
-            if (binder != null) {
-                val stub = Class.forName("android.media.IAudioService\$Stub")
-                val svc = invoke(stub.getMethod("asInterface", IBinder::class.java), null, binder)
-                val target = svc?.javaClass?.methods?.firstOrNull {
-                    it.name == "setMicrophoneMute" && (it.parameterCount == 4 || it.parameterCount == 3)
-                }
-                if (svc != null && target != null) {
-                    if (target.parameterCount == 4) {
-                        invoke(target, svc, mute, "com.android.shell", 0, null)
-                    } else {
-                        invoke(target, svc, mute, "com.android.shell", 0)
-                    }
-                    true
+            val svc = getAudioServiceBinderInterface()
+            val target = svc?.javaClass?.methods?.firstOrNull {
+                it.name == "setMicrophoneMute" &&
+                    (it.parameterCount == IAUDIO_MIC_MUTE_ATTR_PARAMS ||
+                        it.parameterCount == IAUDIO_MIC_MUTE_LEGACY_PARAMS)
+            }
+            if (svc != null && target != null) {
+                if (target.parameterCount == IAUDIO_MIC_MUTE_ATTR_PARAMS) {
+                    invoke(target, svc, mute, SHELL_CALLING_PACKAGE, 0, null)
                 } else {
-                    false
+                    invoke(target, svc, mute, SHELL_CALLING_PACKAGE, 0)
                 }
+                true
             } else {
                 false
             }
@@ -874,6 +926,78 @@ class ShellAiCallBridge {
             true
         } catch (t: Throwable) {
             AppLogger.w("setMicMuteInternal fallback error: ${t.message}")
+            false
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun setCallAudioMuteInternal(mute: Boolean): Boolean {
+        val direction = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        val serviceOk = try {
+            val svc = getAudioServiceBinderInterface()
+            val attrMethod = svc?.javaClass?.methods?.firstOrNull {
+                it.name == "adjustStreamVolumeWithAttribution" && it.parameterCount == IAUDIO_ADJUST_ATTR_PARAMS
+            }
+            val legacyMethod = svc?.javaClass?.methods?.firstOrNull {
+                it.name == "adjustStreamVolume" && it.parameterCount == IAUDIO_ADJUST_LEGACY_PARAMS
+            }
+            when {
+                svc != null && attrMethod != null -> {
+                    invoke(attrMethod, svc, AudioManager.STREAM_VOICE_CALL, direction, 0, SHELL_CALLING_PACKAGE, null)
+                    true
+                }
+                svc != null && legacyMethod != null -> {
+                    invoke(legacyMethod, svc, AudioManager.STREAM_VOICE_CALL, direction, 0, SHELL_CALLING_PACKAGE)
+                    true
+                }
+                else -> false
+            }
+        } catch (t: Throwable) {
+            AppLogger.w("setCallAudioMuteInternal IAudioService error: ${t.message}")
+            false
+        }
+        if (serviceOk) return true
+        return try {
+            val am = ensureAudioManager()
+            val m = am.javaClass.getMethod(
+                "adjustStreamVolume",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+            invoke(m, am, AudioManager.STREAM_VOICE_CALL, direction, 0)
+            true
+        } catch (t: Throwable) {
+            AppLogger.w("setCallAudioMuteInternal fallback error: ${t.message}")
+            false
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun isCallAudioMutedInternal(): Boolean {
+        val serviceResult = try {
+            val svc = getAudioServiceBinderInterface()
+            val m = svc?.javaClass?.methods?.firstOrNull {
+                it.name == "isStreamMute" &&
+                    it.parameterCount == IAUDIO_IS_MUTE_PARAMS &&
+                    it.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType
+            }
+            if (svc != null && m != null) {
+                invoke(m, svc, AudioManager.STREAM_VOICE_CALL) as? Boolean
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            AppLogger.w("isCallAudioMutedInternal IAudioService error: ${t.message}")
+            null
+        }
+        if (serviceResult != null) return serviceResult
+        return try {
+            val am = ensureAudioManager()
+            val m = am.javaClass.getMethod("isStreamMute", Int::class.javaPrimitiveType)
+            (invoke(m, am, AudioManager.STREAM_VOICE_CALL) as? Boolean) ?: false
+        } catch (t: Throwable) {
+            AppLogger.w("isCallAudioMutedInternal fallback error: ${t.message}")
             false
         }
     }

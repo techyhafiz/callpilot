@@ -2402,4 +2402,57 @@ class RelayComposeUiTest {
         composeRule.onNodeWithText("Auto-Setup Call Bridge (Guided)").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Chat options").assertDoesNotExist()
     }
+
+    @Test
+    fun aiHandlingCallViewTogglesCallAudioMuteAndDisplaysMutedStatus() {
+        var callAudioMuted by mutableStateOf(false)
+        composeRule.setContent {
+            RelayTheme {
+                AiHandlingCallView(
+                    participant = CallParticipantSummary(
+                        displayName = "Alex",
+                        phoneNumber = "+919876543210",
+                        numberLabel = "Mobile",
+                        photoUri = null,
+                        isFavorite = false,
+                    ),
+                    durationText = "00:24",
+                    aiState = AiCallSessionState(
+                        mode = AiCallMode.AI_HANDLING,
+                        statusText = "Jarvis is on the call",
+                        isCallAudioActive = true,
+                        isMicMutedByAi = true,
+                        isCallAudioMutedByUser = callAudioMuted,
+                    ),
+                    indicState = IndicModelState.NotInstalled,
+                    onToggleGroqRescue = {},
+                    onToggleIndicHindi = {},
+                    onSendWhisper = {},
+                    onTakeOverCall = {},
+                    onToggleCallAudioMute = { callAudioMuted = !callAudioMuted },
+                    onEndCall = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Jarvis is handling the call").assertIsDisplayed()
+        composeRule.onNodeWithText("Your mic is off").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Mute call audio").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(callAudioMuted)
+        composeRule.onNodeWithContentDescription("Unmute call audio").assertIsDisplayed()
+        composeRule.onNodeWithText("Jarvis is handling silently · Phone audio muted").assertIsDisplayed()
+        composeRule.onNodeWithText("Your mic is off · Phone muted").assertIsDisplayed()
+
+        // Also accessible inside the Call audio options sheet
+        composeRule.onNodeWithContentDescription("Call audio options").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mute call audio on phone: ON").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(!callAudioMuted)
+        composeRule.onNodeWithText("Mute call audio on phone: OFF").assertIsDisplayed()
+    }
 }

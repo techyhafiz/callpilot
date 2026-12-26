@@ -272,6 +272,9 @@ class CallActivity : SimpleActivity() {
                     onTakeOverCall = {
                         AiCallSessionManager.takeOverCall(this@CallActivity)
                     },
+                    onToggleCallAudioMute = {
+                        AiCallSessionManager.toggleCallAudioMuted(this@CallActivity)
+                    },
                     onSendWhisper = { hint ->
                         AiCallSessionManager.sendWhisperToAi(hint)
                     },
@@ -642,7 +645,15 @@ class CallActivity : SimpleActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            durationHandler.postDelayed({ callAudioLevelMonitor.refreshStreamVolume() }, 80L)
+            durationHandler.postDelayed({
+                callAudioLevelMonitor.refreshStreamVolume()
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {
+                    AiCallSessionManager.syncCallAudioMuteFromSystem(
+                        am.isStreamMute(AudioManager.STREAM_VOICE_CALL),
+                    )
+                }
+            }, VOLUME_SYNC_DELAY_MS)
         }
         return super.dispatchKeyEvent(event)
     }
@@ -838,6 +849,7 @@ class CallActivity : SimpleActivity() {
 
     companion object {
         const val EXTRA_ACCEPT_CALL = "com.callpilot.phone.extra.ACCEPT_CALL"
+        private const val VOLUME_SYNC_DELAY_MS = 80L
 
         @Volatile
         var isInForeground = false

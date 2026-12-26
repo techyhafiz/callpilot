@@ -167,6 +167,14 @@ class Phase1SttEngineTest {
         val diagAuth = PhonexaShellDaemon.handleCommandLine("$secret DIAG_STATS", secret, bridge)
         assertTrue(diagAuth.responseLine.startsWith("OK inCall="))
         assertTrue(diagAuth.responseLine.contains("txRebuilds="))
+        assertTrue(diagAuth.responseLine.contains("callMuted="))
+
+        val unauthCallMute = PhonexaShellDaemon.handleCommandLine("wrong_tok SET_CALL_AUDIO_MUTE 1", secret, bridge)
+        assertEquals("ERR UNAUTHORIZED", unauthCallMute.responseLine)
+
+        val unmuteCallAudio = PhonexaShellDaemon.handleCommandLine("$secret SET_CALL_AUDIO_MUTE 0", secret, bridge)
+        assertEquals("OK", unmuteCallAudio.responseLine)
+        assertFalse(bridge.isCallAudioMutedByUs())
 
         val malformed = PhonexaShellDaemon.handleCommandLine("PING", secret, bridge)
         assertEquals("ERR UNAUTHORIZED", malformed.responseLine)
@@ -468,6 +476,13 @@ class Phase1SttEngineTest {
         val bridge = ShellAiCallBridge()
         bridge.setPhysicalMicMuted(false)
         assertFalse(bridge.isMicMutedByUs())
+    }
+
+    @Test
+    fun shellBridgeExplicitUnmuteClearsCallAudioMutedByUsFlag() {
+        val bridge = ShellAiCallBridge()
+        bridge.setCallAudioMuted(false)
+        assertFalse(bridge.isCallAudioMutedByUs())
     }
 
     @Test

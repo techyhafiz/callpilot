@@ -82,6 +82,7 @@ class AiCallAudioClient(
     private val writeLock = Any()
     private val outQueue = LinkedBlockingQueue<OutFrame>(400)
     private val desiredMicMuted = AtomicBoolean(false)
+    private val desiredCallAudioMuted = AtomicBoolean(false)
     private val socketBroken = AtomicBoolean(false)
 
     @Volatile
@@ -326,6 +327,9 @@ class AiCallAudioClient(
                     if (desiredMicMuted.get()) {
                         setPhysicalMicMutedBlocking(true)
                     }
+                    if (desiredCallAudioMuted.get()) {
+                        setCallAudioMutedBlocking(true)
+                    }
                 } else {
                     onError(lastFailure)
                     break
@@ -370,6 +374,13 @@ class AiCallAudioClient(
         }
     }
 
+    fun setCallAudioMuted(muted: Boolean) {
+        desiredCallAudioMuted.set(muted)
+        controlScope.launch {
+            setCallAudioMutedBlocking(muted)
+        }
+    }
+
     private fun flushBargeInBlocking() {
         if (!active.get()) return
         if (usingBuiltInDaemon) {
@@ -391,6 +402,20 @@ class AiCallAudioClient(
         }
         if (active.get()) {
             sendFrame(ShellAiCallBridge.MSG_SET_MIC_MUTE, byteArrayOf(if (muted) 1 else 0))
+        }
+    }
+
+    private fun setCallAudioMutedBlocking(muted: Boolean) {
+        if (usingBuiltInDaemon) {
+            com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(
+                appContext,
+                "SET_CALL_AUDIO_MUTE ${if (muted) 1 else 0}",
+            )
+        } else {
+            runCatching { shellService?.setCallAudioMuted(muted) }
+        }
+        if (active.get()) {
+            sendFrame(ShellAiCallBridge.MSG_SET_CALL_AUDIO_MUTED, byteArrayOf(if (muted) 1 else 0))
         }
     }
 
@@ -437,14 +462,17 @@ class AiCallAudioClient(
     private fun stopAndUnmuteInternal() {
         val wasBuiltIn = usingBuiltInDaemon
         desiredMicMuted.set(false)
+        desiredCallAudioMuted.set(false)
         outQueue.clear()
         if (wasBuiltIn) {
             com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "FLUSH_TX")
             com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "SET_MIC_MUTE 0")
+            com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "SET_CALL_AUDIO_MUTE 0")
             com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "STOP_AUDIO")
         } else {
             runCatching { shellService?.flushAiTxAudio() }
             runCatching { shellService?.setPhysicalMicMuted(false) }
+            runCatching { shellService?.setCallAudioMuted(false) }
             runCatching { shellService?.stopAiCallBridge() }
         }
         usingBuiltInDaemon = false
@@ -461,6 +489,7 @@ class AiCallAudioClient(
         connectionManager = null
         if (wasBuiltIn) {
             com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "SET_MIC_MUTE 0")
+            com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appContext, "SET_CALL_AUDIO_MUTE 0")
         }
     }
 }

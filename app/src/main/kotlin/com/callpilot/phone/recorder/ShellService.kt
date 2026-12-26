@@ -73,6 +73,10 @@ class ShellService : IShellService.Stub {
         aiCallBridge?.setPhysicalMicMuted(muted)
     }
 
+    override fun setCallAudioMuted(muted: Boolean) {
+        aiCallBridge?.setCallAudioMuted(muted)
+    }
+
     override fun destroy() {
         RecorderLog.i("ShellService.destroy(): terminating shell process")
         runCatching { audioPipeline?.stopCapture() }

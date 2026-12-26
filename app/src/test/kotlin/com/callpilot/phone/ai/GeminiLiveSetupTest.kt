@@ -963,4 +963,36 @@ class GeminiLiveSetupTest {
         Thread.sleep(220L)
         assertEquals(AiCallSessionManager.TurnPhase.LISTENING, AiCallSessionManager.turnPhase)
     }
+
+    @Test
+    fun callAudioMuteTogglesSyncsWithSystemAndResetsOnTakeOverAndStop() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AiSettingsStore.updateApiKeys(app, geminiKey = "test-gemini-key", groqKey = "")
+
+        // Ignored while IDLE
+        AiCallSessionManager.setTurnStateForTest(AiCallMode.IDLE)
+        AiCallSessionManager.toggleCallAudioMuted(app)
+        assertFalse(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+
+        // Active AI call allows toggling mute and syncing external volume-key unmute
+        AiCallSessionManager.setTurnStateForTest(AiCallMode.AI_HANDLING)
+        AiCallSessionManager.toggleCallAudioMuted(app)
+        assertTrue(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+
+        AiCallSessionManager.syncCallAudioMuteFromSystem(false)
+        assertFalse(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+
+        // Take Over automatically clears muted state
+        AiCallSessionManager.setCallAudioMuted(app, true)
+        assertTrue(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+        AiCallSessionManager.takeOverCall(app)
+        assertFalse(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+
+        // Call stop automatically clears muted state
+        AiCallSessionManager.setTurnStateForTest(AiCallMode.AI_HANDLING)
+        AiCallSessionManager.setCallAudioMuted(app, true)
+        assertTrue(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+        AiCallSessionManager.stopCallSession(app)
+        assertFalse(AiCallSessionManager.state.value.isCallAudioMutedByUser)
+    }
 }

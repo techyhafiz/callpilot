@@ -84,6 +84,7 @@ data class AiCallSessionState(
     val isBridgeConnected: Boolean = false,
     val isCallAudioActive: Boolean = false,
     val isMicMutedByAi: Boolean = false,
+    val isCallAudioMutedByUser: Boolean = false,
     val isCallerSpeaking: Boolean = false,
     val testBenchVoiceReply: Boolean = true,
     val testBenchMicRunning: Boolean = false,
@@ -438,6 +439,7 @@ object AiCallSessionManager {
                 mode = AiCallMode.AI_HANDLING,
                 isOutboundDialing = false,
                 pendingOutboundObjective = null,
+                isCallAudioMutedByUser = false,
                 statusText = "Answering call for AI...",
                 activePreset = effectivePreset,
                 autoAnswerSecondsRemaining = null,
@@ -483,6 +485,7 @@ object AiCallSessionManager {
                 mode = AiCallMode.AI_HANDLING,
                 isOutboundDialing = true,
                 pendingOutboundObjective = objective,
+                isCallAudioMutedByUser = false,
                 activePreset = preset,
                 statusText = "Dialing — AI will speak when answered",
                 transcript = listOf(initialEntry),
@@ -677,6 +680,7 @@ object AiCallSessionManager {
                 isBridgeConnected = false,
                 isCallAudioActive = false,
                 isMicMutedByAi = false,
+                isCallAudioMutedByUser = false,
                 isCallerSpeaking = false,
                 isOutboundDialing = false,
                 pendingOutboundObjective = null,
@@ -697,15 +701,49 @@ object AiCallSessionManager {
                 clientToStop.stopAndUnmute()
             } else {
                 com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "SET_MIC_MUTE 0")
+                com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "SET_CALL_AUDIO_MUTE 0")
                 com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "STOP_AUDIO")
             }
             delay(180L)
             if (_state.value.mode != AiCallMode.AI_HANDLING) {
                 com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "SET_MIC_MUTE 0")
+                com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "SET_CALL_AUDIO_MUTE 0")
                 runCatching {
                     (appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMicrophoneMute = false
                 }
                 runCatching { CallManager.setMuted(false) }
+            }
+        }
+    }
+
+    fun setCallAudioMuted(context: Context, muted: Boolean) {
+        val st = _state.value
+        if (st.isSelfCall || st.mode != AiCallMode.AI_HANDLING) return
+        val appCtx = context.applicationContext
+        _state.update { it.copy(isCallAudioMutedByUser = muted) }
+        val client = audioClient
+        if (client != null) {
+            client.setCallAudioMuted(muted)
+        } else {
+            scope.launch {
+                com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(
+                    appCtx,
+                    "SET_CALL_AUDIO_MUTE ${if (muted) 1 else 0}",
+                )
+            }
+        }
+    }
+
+    fun toggleCallAudioMuted(context: Context) {
+        setCallAudioMuted(context, !_state.value.isCallAudioMutedByUser)
+    }
+
+    fun syncCallAudioMuteFromSystem(systemMuted: Boolean) {
+        val st = _state.value
+        if (st.mode == AiCallMode.AI_HANDLING && !st.isSelfCall && st.isCallAudioMutedByUser != systemMuted) {
+            _state.update { it.copy(isCallAudioMutedByUser = systemMuted) }
+            if (!systemMuted) {
+                audioClient?.setCallAudioMuted(false)
             }
         }
     }
@@ -1449,6 +1487,7 @@ object AiCallSessionManager {
                     isSelfCall = false,
                     isCallAudioActive = false,
                     isMicMutedByAi = false,
+                    isCallAudioMutedByUser = false,
                     isCallerSpeaking = false,
                     selfCallMicMuted = false,
                     selfCallStartedAtMs = 0L,
@@ -1705,10 +1744,15 @@ object AiCallSessionManager {
         vadSegmenter?.resetState()
         vadSegmenter = null
         voiceClient.stopSession()
+        val wasCallAudioMuted = _state.value.isCallAudioMutedByUser
         val clientToStop = audioClient
         audioClient = null
         scope.launch {
-            clientToStop?.stopAndUnmute()
+            if (clientToStop != null) {
+                clientToStop.stopAndUnmute()
+            } else if (wasCallAudioMuted) {
+                com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.sendDaemonCommand(appCtx, "SET_CALL_AUDIO_MUTE 0")
+            }
         }
         currentAiTurnOpen = false
         currentCallerLiveOpen = false
@@ -1722,6 +1766,7 @@ object AiCallSessionManager {
                 isBridgeConnected = false,
                 isCallAudioActive = false,
                 isMicMutedByAi = false,
+                isCallAudioMutedByUser = false,
                 isCallerSpeaking = false,
                 isOutboundDialing = false,
                 pendingOutboundObjective = null,
@@ -1781,6 +1826,7 @@ object AiCallSessionManager {
                 mode = targetMode,
                 activePreset = preset,
                 isOutboundDialing = isOutboundPrewarm,
+                isCallAudioMutedByUser = false,
                 statusText = when {
                     isOutboundPrewarm -> "Dialing — preparing AI connection..."
                     isTwoWay -> "Connecting Call Bridge + Gemini Live..."
@@ -1882,6 +1928,9 @@ object AiCallSessionManager {
                         if (active && _state.value.mode == AiCallMode.AI_HANDLING && !outboundWaitingForAnswer) {
                             client.setPhysicalMicMuted(true)
                             _state.update { it.copy(isMicMutedByAi = true) }
+                            if (_state.value.isCallAudioMutedByUser) {
+                                client.setCallAudioMuted(true)
+                            }
                         }
                     },
                     onError = { msg ->
@@ -2656,7 +2705,7 @@ object AiCallSessionManager {
         silentTurnRetryCount = 0
         pendingGreetingCue = null
         lastCallerTurnText = ""
-        _state.update { it.copy(mode = mode, isSelfCall = false) }
+        _state.update { it.copy(mode = mode, isSelfCall = false, isCallAudioMutedByUser = false) }
     }
 
     internal fun buildVadForSession(context: Context, feedVoiceClient: Boolean): EnergyVadSegmenter {
