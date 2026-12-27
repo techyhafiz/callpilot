@@ -98,6 +98,7 @@ data class SettingsUiSnapshot(
     val block140Telemarketers: Boolean = false,
     val blockUnknownNumbers: Boolean = false,
     val blockHiddenNumbers: Boolean = false,
+    val jarvisAutoAnswerUnknownCalls: Boolean = false,
     val showHomeActionInbox: Boolean = true,
     val showHomeFavorites: Boolean = true,
     val showJarvisModeBar: Boolean = true,
@@ -198,6 +199,7 @@ fun PhonexaSettingsScreen(
     onStartMicTest: (withVoiceReply: Boolean) -> Unit,
     onPickWavForTest: (withVoiceReply: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleJarvisUnknownCalls: (Boolean) -> Unit = {},
     onTryLiveSelfCall: () -> Unit = {},
     initialGroup: SettingsGroupPage = SettingsGroupPage.ROOT,
 ) {
@@ -330,6 +332,23 @@ fun PhonexaSettingsScreen(
                             SettingsGroupPage.APPEARANCE, SettingsGroupPage.AI_ENGINES,
                         )
                         val needle = query.trim().lowercase()
+                        val unknownSearchMatch = needle.isEmpty() ||
+                            needle.split(' ').all { word ->
+                                "jarvis unknown unsaved calls auto answer screen handle".contains(word)
+                            }
+                        if (unknownSearchMatch) {
+                            item("jarvis_unknown_calls_top") {
+                                PilotGroup {
+                                    SettingsSwitchRow(
+                                        icon = Icons.Outlined.AutoAwesome,
+                                        title = "Let Jarvis handle unknown calls",
+                                        subtitle = "Auto-answer unsaved numbers after 3s, even when Answering mode is Off",
+                                        checked = snapshot.jarvisAutoAnswerUnknownCalls,
+                                        onCheckedChange = onToggleJarvisUnknownCalls,
+                                    )
+                                }
+                            }
+                        }
                         val results = pages.filter { it.matches(needle) }
                         if (needle.isNotEmpty()) {
                             val shortcuts = listOf<Pair<String, () -> Unit>>(
@@ -352,7 +371,7 @@ fun PhonexaSettingsScreen(
                                     }
                                 }
                             }
-                            if (shortcuts.isEmpty() && results.isEmpty()) item("empty") {
+                            if (shortcuts.isEmpty() && results.isEmpty() && !unknownSearchMatch) item("empty") {
                                 Text("No matching settings", Modifier.padding(16.dp), style = RelayTextTokens.bodyLg)
                             }
                         }

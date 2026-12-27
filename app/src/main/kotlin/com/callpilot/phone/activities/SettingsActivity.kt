@@ -201,6 +201,9 @@ class SettingsActivity : SimpleActivity() {
                         if (checked && isQPlus() && !isCallScreeningRoleHeld()) {
                             requestCallScreeningRole { granted ->
                                 baseConfig.blockUnknownNumbers = granted
+                                if (granted) {
+                                    config.jarvisAutoAnswerUnknownCalls = false
+                                }
                                 rebuildSnapshot()
                                 if (!granted && !isPhonexaDefaultDialer()) {
                                     toast(org.fossify.commons.R.string.must_make_default_caller_id_app, Toast.LENGTH_LONG)
@@ -208,8 +211,19 @@ class SettingsActivity : SimpleActivity() {
                             }
                         } else {
                             baseConfig.blockUnknownNumbers = checked
+                            if (checked) {
+                                config.jarvisAutoAnswerUnknownCalls = false
+                            }
                             rebuildSnapshot()
                         }
+                    },
+                    onToggleJarvisUnknownCalls = { checked ->
+                        config.jarvisAutoAnswerUnknownCalls = checked
+                        if (checked && baseConfig.blockUnknownNumbers) {
+                            baseConfig.blockUnknownNumbers = false
+                            toast("Turned off Block unknown numbers so Jarvis can answer them.", Toast.LENGTH_LONG)
+                        }
+                        rebuildSnapshot()
                     },
                     onToggleBlockHidden = { checked ->
                         if (checked && isQPlus() && !isCallScreeningRoleHeld()) {
@@ -405,6 +419,7 @@ class SettingsActivity : SimpleActivity() {
                 block140Telemarketers = config.block140Telemarketers,
                 blockUnknownNumbers = baseConfig.blockUnknownNumbers,
                 blockHiddenNumbers = baseConfig.blockHiddenNumbers,
+                jarvisAutoAnswerUnknownCalls = config.jarvisAutoAnswerUnknownCalls,
                 showHomeActionInbox = config.showHomeActionInbox,
                 showHomeFavorites = config.showHomeFavorites,
                 showJarvisModeBar = config.showJarvisModeBar,

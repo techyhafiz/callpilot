@@ -58,7 +58,10 @@ class ManageBlockedNumbersActivity : SimpleActivity() {
     private fun updateFilter(filter: CallFilter, enabled: Boolean) {
         fun save(value: Boolean) {
             when (filter) {
-                CallFilter.UNKNOWN -> config.blockUnknownNumbers = value
+                CallFilter.UNKNOWN -> {
+                    config.blockUnknownNumbers = value
+                    if (value) config.jarvisAutoAnswerUnknownCalls = false
+                }
                 CallFilter.HIDDEN -> config.blockHiddenNumbers = value
                 CallFilter.PROMOTIONAL -> config.block140Telemarketers = value
             }

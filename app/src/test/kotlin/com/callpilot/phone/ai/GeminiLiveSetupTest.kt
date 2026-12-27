@@ -995,4 +995,70 @@ class GeminiLiveSetupTest {
         AiCallSessionManager.stopCallSession(app)
         assertFalse(AiCallSessionManager.state.value.isCallAudioMutedByUser)
     }
+
+    @Test
+    fun autoAnswerDecisionHandlesUnknownCallsWhenModeOffAndRespectsSavedContacts() {
+        val defaultProfile = ResolvedCallProfile(
+            persona = AiVaultStore.DEFAULT_JARVIS_PERSONA,
+            sourceLabel = "Inherited: Global • Jarvis",
+        )
+        val unknownProfile = ResolvedCallProfile(
+            persona = AiVaultStore.DEFAULT_JARVIS_PERSONA,
+            sourceLabel = "Inherited: Unknown • Jarvis",
+            callerGroup = AiVaultStore.DEFAULT_UNKNOWN_GROUP,
+        )
+
+        // Mode OFF + toggle OFF -> neither unknown nor saved auto-answers
+        assertFalse(
+            AiCallSessionManager.evaluateAutoAnswerDecision(
+                activeMode = com.callpilot.phone.ui.main.AssistantMode.OFF,
+                autoAnswerUnknownEnabled = false,
+                isSavedContact = false,
+                resolvedProfile = unknownProfile,
+                displayName = null,
+            ).shouldAutoAnswer,
+        )
+
+        // Mode OFF + toggle ON -> unknown/unsaved auto-answers, saved contact still rings normally
+        val unknownWhenOff = AiCallSessionManager.evaluateAutoAnswerDecision(
+            activeMode = com.callpilot.phone.ui.main.AssistantMode.OFF,
+            autoAnswerUnknownEnabled = true,
+            isSavedContact = false,
+            resolvedProfile = unknownProfile,
+            displayName = null,
+        )
+        assertTrue(unknownWhenOff.shouldAutoAnswer)
+        assertTrue(unknownWhenOff.isUnknownOnlyTrigger)
+
+        val savedWhenOff = AiCallSessionManager.evaluateAutoAnswerDecision(
+            activeMode = com.callpilot.phone.ui.main.AssistantMode.OFF,
+            autoAnswerUnknownEnabled = true,
+            isSavedContact = true,
+            resolvedProfile = defaultProfile,
+            displayName = "Mom",
+        )
+        assertFalse(savedWhenOff.shouldAutoAnswer)
+
+        // Active mode BUSY still respects contact RING_DIRECTLY bypass
+        val ringDirectlyProfile = defaultProfile.copy(
+            contactOverride = AiContactPersonaOverride(
+                id = 1L,
+                contactKey = "num:9876543210",
+                contactName = "Mom",
+                phoneNumber = "+919876543210",
+                modePolicies = mapOf(
+                    com.callpilot.phone.ui.main.AssistantMode.BUSY to GroupCallAction.RING_DIRECTLY,
+                ),
+            ),
+        )
+        val bypassed = AiCallSessionManager.evaluateAutoAnswerDecision(
+            activeMode = com.callpilot.phone.ui.main.AssistantMode.BUSY,
+            autoAnswerUnknownEnabled = true,
+            isSavedContact = true,
+            resolvedProfile = ringDirectlyProfile,
+            displayName = "Mom",
+        )
+        assertFalse(bypassed.shouldAutoAnswer)
+        assertTrue(bypassed.bypassReason?.contains("Mom") == true)
+    }
 }

@@ -1351,6 +1351,7 @@ object AiCommandAndSummaryClient {
                     when (action.setting.uppercase(Locale.US)) {
                         "BLOCK_UNKNOWN" -> {
                             appCtx.baseConfig.blockUnknownNumbers = action.enabled
+                            if (action.enabled) appCtx.config.jarvisAutoAnswerUnknownCalls = false
                             actionBadges.add("Unknown shield • ${if (action.enabled) "ON" else "OFF"}")
                         }
                         "BLOCK_HIDDEN" -> {

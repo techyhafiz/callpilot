@@ -1265,7 +1265,10 @@ internal object JarvisAgentTools {
                     )
                 } else {
                     when (which) {
-                        "unknown" -> context.baseConfig.blockUnknownNumbers = enable
+                        "unknown" -> {
+                            context.baseConfig.blockUnknownNumbers = enable
+                            if (enable) context.config.jarvisAutoAnswerUnknownCalls = false
+                        }
                         "hidden" -> context.baseConfig.blockHiddenNumbers = enable
                         "140" -> context.config.block140Telemarketers = enable
                     }

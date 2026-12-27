@@ -761,10 +761,15 @@ private fun IncomingCallContent(
                 }
             }
             if (autoAnswerSeconds != null) {
+                val countdownPrefix = if (activeModeLabel.isBlank() || activeModeLabel.equals("Off", ignoreCase = true)) {
+                    "Unknown caller"
+                } else {
+                    activeModeLabel
+                }
                 Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     JarvisOrb(32.dp)
-                    Text("$activeModeLabel · Jarvis answers in ${autoAnswerSeconds}s", Modifier.weight(1f), style = RelayTextTokens.titleMd)
+                    Text("$countdownPrefix · Jarvis answers in ${autoAnswerSeconds}s", Modifier.weight(1f), style = RelayTextTokens.titleMd)
                     TextButton(onClick = onCancelAutoAnswer) { Text("Cancel") }
                 }
             } else {

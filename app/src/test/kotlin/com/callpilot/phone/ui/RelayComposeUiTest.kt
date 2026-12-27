@@ -859,6 +859,75 @@ class RelayComposeUiTest {
     }
 
     @Test
+    fun incomingCallUnknownAutoAnswerShowsUnknownCallerPrefixWhenModeOff() {
+        val participant = CallParticipantSummary(
+            displayName = "+919999000111",
+            phoneNumber = "+919999000111",
+            numberLabel = "Mobile",
+            photoUri = null,
+            isFavorite = false,
+        )
+        val model = RelayCallUiModel(
+            isIncoming = true,
+            isEnded = false,
+            statusText = "Incoming call",
+            durationText = "00:00",
+            primaryParticipant = participant,
+            isOnHold = false,
+            heldParticipant = null,
+            waitingParticipant = null,
+            isConference = false,
+            canManageConference = false,
+            canHold = true,
+            canAddCall = true,
+            canSwap = false,
+            canMerge = false,
+            activeSimLabel = "SIM 1",
+            availableSimsForSelection = emptyList(),
+            audioState = CallAudioUiState(activeRoute = AudioRoute.EARPIECE, isMuted = false),
+            showRecordButton = false,
+            recordingState = CallRecordingManager.State.Idle,
+            disableSwipeToAnswer = true,
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            RelayTheme {
+                RelayCallRootScreen(
+                    model = model,
+                    onAcceptCall = {},
+                    onDeclineCall = {},
+                    onDeclineWithMessage = {},
+                    onScheduleRemindMe = {},
+                    onEndCall = {},
+                    onToggleMute = {},
+                    onToggleSpeakerOrOpenAudio = {},
+                    onSelectAudioEndpoint = {},
+                    onToggleHold = {},
+                    onSwapCalls = {},
+                    onMergeCalls = {},
+                    onEndHeldCall = {},
+                    onAddCall = {},
+                    onManageConference = {},
+                    onAcceptWaitingCall = {},
+                    onDeclineWaitingCall = {},
+                    onSendDtmf = {},
+                    onToggleRecording = {},
+                    onSelectSimForPendingCall = {},
+                    onCancelSimSelection = {},
+                    aiState = AiCallSessionState(
+                        activePreset = AssistantMode.OFF,
+                        autoAnswerSecondsRemaining = 3,
+                    ),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        composeRule.onNodeWithText("Unknown caller · Jarvis answers in 3s").assertIsDisplayed()
+    }
+
+    @Test
     fun geminiLiveSetupEnforcesManualTurnControlAndExcludesHandoffInExamMode() {
         val client = GeminiLiveVoiceClient()
         val examSetup = client.buildSetupFrame(
@@ -2537,5 +2606,71 @@ class RelayComposeUiTest {
 
         assertEquals("professional", savedTone)
         assertEquals("Fenrir", savedVoice)
+    }
+
+    @Test
+    fun settingsRootExposesTopLayerToggleForJarvisUnknownCalls() {
+        var jarvisUnknownEnabled by mutableStateOf(false)
+        composeRule.setContent {
+            RelayTheme {
+                PhonexaSettingsScreen(
+                    snapshot = SettingsUiSnapshot(
+                        jarvisAutoAnswerUnknownCalls = jarvisUnknownEnabled,
+                    ),
+                    onBack = {},
+                    onSetDefaultDialer = {},
+                    onEnableCallScreening = {},
+                    onOpenCallingAccounts = {},
+                    onToggleBlock140 = {},
+                    onToggleBlockUnknown = {},
+                    onToggleBlockHidden = {},
+                    onOpenManageBlocked = {},
+                    onToggleShowHomeActionInbox = {},
+                    onToggleShowHomeFavorites = {},
+                    onToggleShowJarvisModeBar = {},
+                    onToggleOpenDialpadAtLaunch = {},
+                    onToggleGroupSubsequentCalls = {},
+                    onToggleShowCallConfirmation = {},
+                    onToggleDisableSwipeToAnswer = {},
+                    onToggleAlwaysShowFullscreen = {},
+                    onToggleMaxVolumeIncoming = {},
+                    onToggleVibrateOnConnect = {},
+                    onToggleVibrateOnDisconnect = {},
+                    onToggleDialpadVibration = {},
+                    onToggleDialpadBeeps = {},
+                    onToggleDisableProximity = {},
+                    onToggleCallVolumeHeartbeat = {},
+                    onToggleFormatPhoneNumbers = {},
+                    onToggleStartNameWithSurname = {},
+                    onToggleFrequentShortcuts = {},
+                    onPickOnContactClick = {},
+                    onPickContactNameFormat = {},
+                    onPickDefaultContactAccount = {},
+                    onSyncGoogleContacts = {},
+                    onOpenSpeedDial = {},
+                    onOpenCallRecordingSetup = {},
+                    onOpenSavedRecordings = {},
+                    onOpenAiDictionary = {},
+                    onExportContacts = {},
+                    onImportContacts = {},
+                    onExportCallHistory = {},
+                    onImportCallHistory = {},
+                    onOpenDateTimeFormat = {},
+                    onOpenLanguageSettings = {},
+                    onToggleUseEnglish = {},
+                    onPinJarvisWidget = {},
+                    onPinInboxWidget = {},
+                    onRerunSetupWizard = {},
+                    onStartMicTest = {},
+                    onPickWavForTest = {},
+                    onToggleJarvisUnknownCalls = { jarvisUnknownEnabled = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(jarvisUnknownEnabled)
     }
 }

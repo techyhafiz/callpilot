@@ -194,6 +194,10 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getBoolean("callpilot_silent_ai_calls_by_default", false)
         set(value) = prefs.edit().putBoolean("callpilot_silent_ai_calls_by_default", value).apply()
 
+    var jarvisAutoAnswerUnknownCalls: Boolean
+        get() = prefs.getBoolean("callpilot_jarvis_auto_answer_unknown_calls", false)
+        set(value) = prefs.edit().putBoolean("callpilot_jarvis_auto_answer_unknown_calls", value).apply()
+
     var activeModeExpiresAtMs: Long
         get() = prefs.getLong("callpilot_active_mode_expires_at_ms", 0L)
         set(value) = prefs.edit().putLong("callpilot_active_mode_expires_at_ms", value).apply()

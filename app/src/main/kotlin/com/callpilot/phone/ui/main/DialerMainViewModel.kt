@@ -342,7 +342,9 @@ class DialerMainViewModel(
     }
 
     fun setBlockUnknownNumbers(enabled: Boolean) {
-        getApplication<Application>().baseConfig.blockUnknownNumbers = enabled
+        val app = getApplication<Application>()
+        app.baseConfig.blockUnknownNumbers = enabled
+        if (enabled) app.config.jarvisAutoAnswerUnknownCalls = false
         _uiState.update { it.copy(blockUnknownNumbers = enabled) }
     }
 

@@ -308,6 +308,64 @@ object AiCallSessionManager {
         }
     }
 
+    internal data class AutoAnswerDecision(
+        val shouldAutoAnswer: Boolean,
+        val isUnknownOnlyTrigger: Boolean = false,
+        val bypassReason: String? = null,
+    )
+
+    internal fun evaluateAutoAnswerDecision(
+        activeMode: AssistantMode,
+        autoAnswerUnknownEnabled: Boolean,
+        isSavedContact: Boolean,
+        resolvedProfile: ResolvedCallProfile,
+        displayName: String?,
+    ): AutoAnswerDecision {
+        val policy = AiSettingsStore.policyForMode(activeMode)
+        if (!policy.autoAnswerAfter3s) {
+            return if (autoAnswerUnknownEnabled && !isSavedContact) {
+                AutoAnswerDecision(shouldAutoAnswer = true, isUnknownOnlyTrigger = true)
+            } else {
+                AutoAnswerDecision(shouldAutoAnswer = false)
+            }
+        }
+        val contactPolicy = resolvedProfile.contactOverride?.modePolicies?.get(activeMode)
+        val contactBypass = contactPolicy == GroupCallAction.RING_DIRECTLY
+        val groupBypass = (contactPolicy == null || contactPolicy == GroupCallAction.MODE_DEFAULT) &&
+            AiVaultStore.shouldBypassAutoAnswerForGroup(resolvedProfile.callerGroup, activeMode)
+        val bypassReason = when {
+            contactBypass -> {
+                val label = resolvedProfile.contactOverride.contactName.ifBlank { displayName.orEmpty() }
+                "Contact rule ($label)"
+            }
+            groupBypass -> "Group rule (${resolvedProfile.callerGroup?.name})"
+            else -> null
+        }
+        return if (bypassReason != null) {
+            AutoAnswerDecision(shouldAutoAnswer = false, bypassReason = bypassReason)
+        } else {
+            AutoAnswerDecision(shouldAutoAnswer = true, isUnknownOnlyTrigger = false)
+        }
+    }
+
+    private fun lookupSavedContactName(context: Context, callerNumber: String?): String? {
+        val num = callerNumber?.trim().orEmpty()
+        if (num.isEmpty()) return null
+        val cachedName = runCatching {
+            ContactsCache.getContactByNumber(num)?.getNameToDisplay(context)
+        }.getOrNull()
+        if (!AiSettingsStore.isLikelyPhoneOrUnknown(cachedName)) {
+            return cachedName!!.trim()
+        }
+        val directName = runCatching {
+            com.callpilot.phone.helpers.lookupContactByNumber(context, num)?.name
+        }.getOrNull()
+        if (!AiSettingsStore.isLikelyPhoneOrUnknown(directName)) {
+            return directName!!.trim()
+        }
+        return null
+    }
+
     fun scheduleAutoAnswerIfModeActive(context: Context, call: Call) {
         val appCtx = context.applicationContext
         cancelAutoAnswer()
@@ -315,7 +373,8 @@ object AiCallSessionManager {
         AiVaultStore.ensureLoaded(appCtx)
         val activeMode = _state.value.activePreset
         val policy = AiSettingsStore.policyForMode(activeMode)
-        if (!policy.autoAnswerAfter3s) return
+        val autoAnswerUnknown = appCtx.config.jarvisAutoAnswerUnknownCalls
+        if (!policy.autoAnswerAfter3s && !autoAnswerUnknown) return
         val settings = AiSettingsStore.ensureLoaded(appCtx)
         if (settings.geminiApiKey.isBlank()) return
 
@@ -324,43 +383,57 @@ object AiCallSessionManager {
 
         autoAnswerJob = scope.launch {
             var resolvedNamePre: String? = null
-            var bypassReason: String? = null
+            var isSavedPre = false
+            var decision = AutoAnswerDecision(shouldAutoAnswer = false)
             withContext(Dispatchers.IO) {
-                resolvedNamePre = resolveCallerNameFromContacts(appCtx, cnapNamePre, rawNumberPre)
+                val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    appCtx,
+                    android.Manifest.permission.READ_CONTACTS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val savedContactName = lookupSavedContactName(appCtx, rawNumberPre)
+                isSavedPre = if (hasContactsPerm) {
+                    savedContactName != null
+                } else {
+                    !AiSettingsStore.isLikelyPhoneOrUnknown(savedContactName ?: cnapNamePre)
+                }
+                resolvedNamePre = if (isSavedPre) savedContactName ?: cnapNamePre else null
                 val displayPre = resolvedNamePre ?: cnapNamePre
-                val isSavedPre = !AiSettingsStore.isLikelyPhoneOrUnknown(displayPre)
                 val androidGroupsPre = rawNumberPre?.takeIf { it.isNotBlank() }?.let {
                     com.callpilot.phone.helpers.ContactCategoryHelper.queryGroupTitlesForPhoneNumber(appCtx, it)
                 }.orEmpty()
                 val resolvedProfile = AiVaultStore.resolveEffectiveCallProfile(
                     context = appCtx,
-                    callerName = displayPre,
+                    callerName = if (isSavedPre) displayPre else null,
                     callerNumber = rawNumberPre,
                     isSavedContact = isSavedPre,
                     androidGroupTitles = androidGroupsPre,
                 )
-                val contactPolicy = resolvedProfile.contactOverride?.modePolicies?.get(activeMode)
-                val contactBypass = contactPolicy == GroupCallAction.RING_DIRECTLY
-                val groupBypass = (contactPolicy == null || contactPolicy == GroupCallAction.MODE_DEFAULT) &&
-                    AiVaultStore.shouldBypassAutoAnswerForGroup(resolvedProfile.callerGroup, activeMode)
-                bypassReason = when {
-                    contactBypass -> "Contact rule (${resolvedProfile.contactOverride.contactName.ifBlank { displayPre ?: "" }})"
-                    groupBypass -> "Group rule (${resolvedProfile.callerGroup?.name})"
-                    else -> null
-                }
-            }
-            if (bypassReason != null) {
-                appendEntry(
-                    TranscriptSpeaker.SYSTEM,
-                    "$bypassReason: letting phone ring directly in ${activeMode.label} mode.",
+                decision = evaluateAutoAnswerDecision(
+                    activeMode = activeMode,
+                    autoAnswerUnknownEnabled = appCtx.config.jarvisAutoAnswerUnknownCalls,
+                    isSavedContact = isSavedPre,
+                    resolvedProfile = resolvedProfile,
+                    displayName = displayPre,
                 )
+            }
+            if (!decision.shouldAutoAnswer) {
+                decision.bypassReason?.let { reason ->
+                    appendEntry(
+                        TranscriptSpeaker.SYSTEM,
+                        "$reason: letting phone ring directly in ${activeMode.label} mode.",
+                    )
+                }
                 return@launch
             }
+
+            fun isStillEligible(): Boolean =
+                _state.value.activePreset != AssistantMode.OFF ||
+                    (decision.isUnknownOnlyTrigger && appCtx.config.jarvisAutoAnswerUnknownCalls)
 
             for (sec in 3 downTo 1) {
                 val stillRinging = call.getStateCompat() == Call.STATE_RINGING &&
                     CallManager.getRingingCall() == call &&
-                    _state.value.activePreset != AssistantMode.OFF
+                    isStillEligible()
                 if (!stillRinging) {
                     _state.update { it.copy(autoAnswerSecondsRemaining = null) }
                     return@launch
@@ -370,18 +443,22 @@ object AiCallSessionManager {
             }
             val readyToPick = call.getStateCompat() == Call.STATE_RINGING &&
                 CallManager.getRingingCall() == call &&
-                _state.value.activePreset != AssistantMode.OFF
+                isStillEligible()
             _state.update { it.copy(autoAnswerSecondsRemaining = null) }
             if (!readyToPick) return@launch
 
             val rawNumber = runCatching { call.details?.handle?.schemeSpecificPart }.getOrNull()
             val cnapName = runCatching { call.details?.callerDisplayName?.trim() }.getOrNull()
-            val resolvedName = resolvedNamePre ?: withContext(Dispatchers.IO) {
-                resolveCallerNameFromContacts(appCtx, cnapName, rawNumber)
+            val finalCallerName = if (isSavedPre) {
+                resolvedNamePre ?: withContext(Dispatchers.IO) {
+                    resolveCallerNameFromContacts(appCtx, cnapName, rawNumber)
+                } ?: cnapName
+            } else {
+                null
             }
             acceptIncomingCallForAi(
                 context = appCtx,
-                callerName = resolvedName ?: cnapName,
+                callerName = finalCallerName,
                 callerNumber = rawNumber,
                 preset = _state.value.activePreset,
             )
@@ -1163,6 +1240,7 @@ object AiCallSessionManager {
                 val label = when (shield) {
                     "block_unknown", "unknown" -> {
                         appCtx.baseConfig.blockUnknownNumbers = enabled
+                        if (enabled) appCtx.config.jarvisAutoAnswerUnknownCalls = false
                         "Unknown callers shield"
                     }
                     "block_hidden", "hidden" -> {
