@@ -59,6 +59,9 @@ import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.ScheduledCallStatus
 import com.callpilot.phone.ai.bridge.BridgeAutoSetupController
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
+import com.callpilot.phone.ai.mcp.CallPilotFirebaseMessagingService
+import com.callpilot.phone.ai.mcp.McpCloudConfigStore
+import com.callpilot.phone.ai.policy.CallPolicyStore
 import com.callpilot.phone.extensions.clearMissedCalls
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.extensions.ensureRelayLightThemeDefaults
@@ -223,6 +226,9 @@ class MainActivity : SimpleActivity() {
                 LaunchedEffect(Unit) {
                     AiSettingsStore.ensureLoaded(applicationContext)
                     AiVaultStore.ensureLoaded(applicationContext)
+                    CallPolicyStore.ensureLoaded(applicationContext)
+                    McpCloudConfigStore.ensureLoaded(applicationContext)
+                    CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(applicationContext)
                     PhonexaAdbBridgeManager.refreshStatus(applicationContext)
                     val isScheduledAlarmLaunch = intent?.getLongExtra(ScheduledAiCallScheduler.EXTRA_TRIGGER_SCHEDULED_CALL_ID, -1L)?.let { it > 0L } == true
                     val isDirectShortcutLaunch = intent?.hasExtra(EXTRA_OPEN_TAB) == true ||
@@ -542,34 +548,6 @@ class MainActivity : SimpleActivity() {
                                         },
                                     )
                                 }
-                                val pendingSchedulesCount = scheduledCalls.count {
-                                    it.status == ScheduledCallStatus.PENDING || it.status == ScheduledCallStatus.FAILED
-                                }
-                                val dockAttentionCount = callRecords.count {
-                                    (it.needsAttention || it.callbackRequested) && !it.attentionDismissed
-                                } + savedNotes.count {
-                                    !it.dismissed && (
-                                        it.callbackRequested ||
-                                            it.urgency.equals("high", ignoreCase = true) ||
-                                            it.kind.equals("reminder", ignoreCase = true)
-                                        )
-                                }
-                                val activePersona = personas.firstOrNull { it.id == activePersonaId }
-                                    ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
-                                val dockVoice = AiVaultStore.effectiveVoiceName(applicationContext, activePersona)
-                                JarvisFloatingDock(
-                                    assistantName = aiSettings.assistantName,
-                                    activeMode = uiState.assistantMode,
-                                    isOnJarvisTab = uiState.selectedTab == RelayTab.ASSISTANT,
-                                    voiceName = dockVoice,
-                                    attentionCount = dockAttentionCount,
-                                    pendingSchedulesCount = pendingSchedulesCount,
-                                    isCallActive = aiSessionState.isSelfCall,
-                                    activeExpiresAtMs = uiState.activeModeExpiresAtMs,
-                                    visible = aiSessionState.isSelfCall && !uiState.isKeypadSheetOpen && uiState.selectedTab != RelayTab.KEYPAD,
-                                    onSelfCallClick = { launchSelfCallFlow(uiState.assistantMode) },
-                                    modifier = Modifier.align(Alignment.BottomCenter),
-                                )
                             }
                         }
                     }
@@ -718,6 +696,16 @@ class MainActivity : SimpleActivity() {
             showFullScreenOnboardingState.value = false
             viewModel.selectTab(RelayTab.ASSISTANT)
             openFullChatTrigger.value = System.currentTimeMillis()
+            return
+        }
+        val pairData = McpCloudConfigStore.parsePairingUri(intent.data?.toString())
+        if (pairData != null) {
+            intent.data = null
+            McpCloudConfigStore.savePairing(applicationContext, pairData.workerUrl, pairData.deviceToken)
+            CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(applicationContext)
+            showFullScreenOnboardingState.value = false
+            viewModel.selectTab(RelayTab.ASSISTANT)
+            toast("Linked CallPilot MCP Worker", Toast.LENGTH_LONG)
             return
         }
         val explicitTabName = intent.getStringExtra(EXTRA_OPEN_TAB)

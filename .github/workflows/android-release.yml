@@ -34,6 +34,14 @@ jobs:
               settings.dependencyResolutionManagement.repositories.maven { url = uri(central) }
           }
           GRADLE
+      - name: Restore optional Firebase google-services.json from secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json for FCM push support."
+          fi
       - name: Build the optimised Core release without API keys
         run: bash gradlew -PstripApiKeys=true :app:assembleCoreRelease --console=plain
       - name: Check application ID, version, alignment and signing input

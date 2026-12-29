@@ -79,13 +79,10 @@ import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
+import com.callpilot.phone.ai.mcp.McpCloudConfigStore
 import com.callpilot.phone.ai.stt.IndicConformerManager
-import com.callpilot.phone.ai.stt.IndicModelState
-import com.callpilot.phone.ui.ai.AiMicWavTestBenchSheetContent
 import com.callpilot.phone.ui.ai.AiSetupAndPersonaSheetContent
-import com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent
-import com.callpilot.phone.ui.ai.PersonaStudioSheetContent
-import com.callpilot.phone.ui.ai.TonePresetPickerSheetContent
+import com.callpilot.phone.ui.ai.McpCloudLinkSheetContent
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayDimens
@@ -135,8 +132,8 @@ enum class SettingsGroupPage(
     val terms: String = "",
 ) {
     ROOT("Settings", ""),
-    JARVIS_PERSONAS("Jarvis", "Voice, personality and language", "persona dictionary words name"),
-    AI_ENGINES("Advanced", "AI services and call setup", "key api gemini groq connection bridge wireless microphone test offline hindi audio speech"),
+    JARVIS_PERSONAS("Connection & audio", "MCP Cloud Link, Gemini key & Call Bridge", "mcp cloudflare worker key api gemini bridge wireless"),
+    AI_ENGINES("Connection & audio", "MCP Cloud Link, Gemini key & Call Bridge", "mcp cloudflare worker key api gemini connection bridge wireless"),
     SPAM_BLOCKING("Privacy & blocking", "Spam and blocked numbers", "unknown hidden private caller id telemarketers filters 140"),
     CALLING_DIALER("Calls", "SIM, keypad and recordings", "phone default dialer speed dial confirmation swipe ringtone vibrate audio beeps sensor proximity fullscreen volume history"),
     CONTACTS_BACKUP("Contacts", "Accounts, sync and backups", "google surname name format import export history restore vcf number shortcuts"),
@@ -208,35 +205,28 @@ fun PhonexaSettingsScreen(
     val aiState by AiCallSessionManager.state.collectAsStateWithLifecycle()
     val indicState by IndicConformerManager.state.collectAsStateWithLifecycle()
     val bridgeState by PhonexaAdbBridgeManager.state.collectAsStateWithLifecycle()
-    val activePersonaId by AiVaultStore.activePersonaId.collectAsStateWithLifecycle()
-    val personas by AiVaultStore.personas.collectAsStateWithLifecycle()
+    val mcpState by McpCloudConfigStore.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         AiSettingsStore.ensureLoaded(context)
         AiVaultStore.ensureLoaded(context)
+        McpCloudConfigStore.ensureLoaded(context)
         PhonexaAdbBridgeManager.refreshStatus(context)
     }
 
     var query by rememberSaveable { mutableStateOf("") }
-    var showLanguage by rememberSaveable { mutableStateOf(false) }
-    val language = personas.firstOrNull { it.id == activePersonaId }?.defaultLanguage ?: GroupLanguage.HINDI
-    var activePage by rememberSaveable(initialGroup) { mutableStateOf(initialGroup) }
+    var activePage by rememberSaveable(initialGroup) {
+        mutableStateOf(
+            if (initialGroup == SettingsGroupPage.JARVIS_PERSONAS) SettingsGroupPage.AI_ENGINES else initialGroup,
+        )
+    }
     var showAiSetupSheet by remember { mutableStateOf(false) }
-    var focusPersonaSectionOnSetup by remember { mutableStateOf(false) }
-    var showPersonaStudioSheet by remember { mutableStateOf(false) }
-    var showVoicePickerSheet by remember { mutableStateOf(false) }
-    var showTonePickerSheet by remember { mutableStateOf(false) }
-    var showTestBenchSheet by remember { mutableStateOf(false) }
+    var showMcpLinkSheet by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activePage != SettingsGroupPage.ROOT) {
         activePage = SettingsGroupPage.ROOT
     }
 
-    val activePersonaObj = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
-    val activePersonaName = activePersonaObj.name.ifBlank { aiSettings.assistantName.ifBlank { "Jarvis" } }
-    val activeVoiceId = AiVaultStore.effectiveVoiceName(context, activePersonaObj)
-    val resolvedVoiceLabel = AiSettingsStore.voiceDisplayLabel(activeVoiceId)
-    val activeTone = AiVaultStore.tonePresetFor(activePersonaObj.tonePresetId)
     val bridgeBroken = bridgeState.status == com.callpilot.phone.ai.bridge.BridgeStatus.ERROR ||
         !bridgeState.errorMessage.isNullOrBlank() ||
         (bridgeState.daemonRunning && !bridgeState.isInterceptable)
@@ -245,6 +235,11 @@ fun PhonexaSettingsScreen(
         bridgeBroken -> "Broken"
         bridgeOn -> "ON"
         else -> "OFF"
+    }
+    val mcpBadge = when {
+        mcpState.isReadyForPush -> "Ready"
+        mcpState.isPaired -> "Paired"
+        else -> "Link"
     }
     val activeBlockCount = listOf(
         snapshot.block140Telemarketers,
@@ -327,24 +322,38 @@ fun PhonexaSettingsScreen(
                             RelaySearchBar(query = query, onQueryChange = { query = it }, placeholder = "Search settings")
                         }
                         val pages = listOf(
-                            SettingsGroupPage.JARVIS_PERSONAS, SettingsGroupPage.CALLING_DIALER,
-                            SettingsGroupPage.CONTACTS_BACKUP, SettingsGroupPage.SPAM_BLOCKING,
-                            SettingsGroupPage.APPEARANCE, SettingsGroupPage.AI_ENGINES,
+                            SettingsGroupPage.AI_ENGINES,
+                            SettingsGroupPage.CALLING_DIALER,
+                            SettingsGroupPage.CONTACTS_BACKUP,
+                            SettingsGroupPage.SPAM_BLOCKING,
+                            SettingsGroupPage.APPEARANCE,
                         )
                         val needle = query.trim().lowercase()
-                        val unknownSearchMatch = needle.isEmpty() ||
+                        val basicToggleMatch = needle.isEmpty() ||
                             needle.split(' ').all { word ->
-                                "jarvis unknown unsaved calls auto answer screen handle".contains(word)
+                                "jarvis unknown unsaved calls auto answer screen handle silent mute ai".contains(word)
                             }
-                        if (unknownSearchMatch) {
+                        if (basicToggleMatch) {
                             item("jarvis_unknown_calls_top") {
+                                var silentByDefault by remember { mutableStateOf(context.config.silentAiCallsByDefault) }
                                 PilotGroup {
                                     SettingsSwitchRow(
                                         icon = Icons.Outlined.AutoAwesome,
                                         title = "Let Jarvis handle unknown calls",
-                                        subtitle = "Auto-answer unsaved numbers after 3s, even when Answering mode is Off",
+                                        subtitle = "Auto-answer unsaved numbers after 3s, even when no mode is active",
                                         checked = snapshot.jarvisAutoAnswerUnknownCalls,
                                         onCheckedChange = onToggleJarvisUnknownCalls,
+                                    )
+                                    SettingsDivider()
+                                    SettingsSwitchRow(
+                                        icon = Icons.Outlined.MicOff,
+                                        title = "Silent AI calls",
+                                        subtitle = "Mute phone speaker/earpiece while Jarvis handles calls",
+                                        checked = silentByDefault,
+                                        onCheckedChange = { enabled ->
+                                            silentByDefault = enabled
+                                            context.config.silentAiCallsByDefault = enabled
+                                        },
                                     )
                                 }
                             }
@@ -352,11 +361,8 @@ fun PhonexaSettingsScreen(
                         val results = pages.filter { it.matches(needle) }
                         if (needle.isNotEmpty()) {
                             val shortcuts = listOf<Pair<String, () -> Unit>>(
-                                "Voice" to { showVoicePickerSheet = true },
-                                "Tone" to { showTonePickerSheet = true },
-                                "Personality" to { showPersonaStudioSheet = true },
-                                "Jarvis language" to { showLanguage = true },
-                                "Dictionary" to onOpenAiDictionary,
+                                "MCP Cloud Link" to { showMcpLinkSheet = true },
+                                "Gemini key & Call Bridge" to { showAiSetupSheet = true },
                                 "Speed dial" to onOpenSpeedDial,
                                 "Saved recordings" to onOpenSavedRecordings,
                                 "Call recording" to onOpenCallRecordingSetup,
@@ -371,18 +377,18 @@ fun PhonexaSettingsScreen(
                                     }
                                 }
                             }
-                            if (shortcuts.isEmpty() && results.isEmpty() && !unknownSearchMatch) item("empty") {
+                            if (shortcuts.isEmpty() && results.isEmpty() && !basicToggleMatch) item("empty") {
                                 Text("No matching settings", Modifier.padding(16.dp), style = RelayTextTokens.bodyLg)
                             }
                         }
-                        listOf(pages.take(1), pages.subList(1, 4), pages.takeLast(2)).forEachIndexed { index, section ->
+                        listOf(pages.take(1), pages.subList(1, 4), pages.takeLast(1)).forEachIndexed { index, section ->
                             val visible = section.filter { it in results }
                             if (visible.isNotEmpty()) item("group_$index") {
                                 PilotGroup {
                                     visible.forEachIndexed { i, page ->
                                         val summary = when (page) {
-                                            SettingsGroupPage.JARVIS_PERSONAS ->
-                                                "$activePersonaName · ${activeTone.label} · $resolvedVoiceLabel"
+                                            SettingsGroupPage.AI_ENGINES ->
+                                                "MCP $mcpBadge · Call Bridge $bridgeBadge"
                                             SettingsGroupPage.SPAM_BLOCKING -> if (activeBlockCount > 0) "$activeBlockCount filters on · Blocked numbers" else page.pageSubtitle
                                             SettingsGroupPage.CALLING_DIALER -> if (snapshot.isDefaultDialer) "Default phone · Keypad and recordings" else page.pageSubtitle
                                             else -> page.pageSubtitle
@@ -395,33 +401,47 @@ fun PhonexaSettingsScreen(
                         }
                     }
 
-                    SettingsGroupPage.JARVIS_PERSONAS -> {
-                        item(key = "jarvis_persona_voice") {
-                            var silentByDefault by remember { mutableStateOf(context.config.silentAiCallsByDefault) }
-                            PilotGroup {
-                                PilotRow("Voice", Icons.Outlined.GraphicEq, resolvedVoiceLabel) { showVoicePickerSheet = true }
-                                PilotRow(
-                                    "Tone",
-                                    Icons.Outlined.RecordVoiceOver,
-                                    activeTone.label,
-                                ) { showTonePickerSheet = true }
-                                PilotRow("Personality", Icons.Outlined.Psychology, activePersonaName) { showPersonaStudioSheet = true }
-                                PilotRow("Language", Icons.Outlined.Language, if (language == GroupLanguage.ADAPTIVE) "Match the caller" else language.label) { showLanguage = true }
-                                PilotRow("Your name", Icons.Outlined.Person, aiSettings.ownerName) {
-                                    focusPersonaSectionOnSetup = true
-                                    showAiSetupSheet = true
-                                }
-                                PilotRow("Dictionary", Icons.Outlined.MenuBook, snapshot.aiDictionaryCount.toString(),
-                                    divider = true, action = onOpenAiDictionary)
-                                SettingsSwitchRow(
-                                    icon = Icons.Outlined.MicOff,
-                                    title = "Silent AI calls",
-                                    subtitle = "Mute phone speaker/earpiece while Jarvis handles calls",
-                                    checked = silentByDefault,
-                                    onCheckedChange = { enabled ->
-                                        silentByDefault = enabled
-                                        context.config.silentAiCallsByDefault = enabled
+                    SettingsGroupPage.JARVIS_PERSONAS,
+                    SettingsGroupPage.AI_ENGINES,
+                    -> {
+                        item(key = "mcp_and_bridge_basic") {
+                            SettingsSectionGroup(title = "MCP & Call Audio") {
+                                SettingsNavRow(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = "MCP Cloud Link",
+                                    subtitle = if (mcpState.isPaired) {
+                                        "${mcpState.workerUrl}/mcp"
+                                    } else {
+                                        "Link Cloudflare Worker so ChatGPT or Meta Muse controls CallPilot"
                                     },
+                                    badgeText = mcpBadge,
+                                    badgeSuccess = mcpState.isReadyForPush,
+                                    badgeWarning = mcpState.isPaired && !mcpState.isReadyForPush,
+                                    onClick = { showMcpLinkSheet = true },
+                                )
+                                SettingsDivider()
+                                SettingsNavRow(
+                                    icon = Icons.Outlined.SettingsEthernet,
+                                    title = "Gemini key & Call Bridge",
+                                    subtitle = when {
+                                        bridgeBroken -> bridgeState.errorMessage ?: bridgeState.statusDetail
+                                        aiSettings.geminiApiKey.isNotBlank() ->
+                                            "Gemini key configured • Call Bridge $bridgeBadge"
+                                        else ->
+                                            "Add Gemini API key & configure cellular Call Bridge"
+                                    },
+                                    badgeText = bridgeBadge,
+                                    badgeSuccess = bridgeOn,
+                                    badgeError = bridgeBroken,
+                                    badgeWarning = !bridgeOn && !bridgeBroken,
+                                    onClick = { showAiSetupSheet = true },
+                                )
+                                SettingsDivider()
+                                SettingsNavRow(
+                                    icon = Icons.Outlined.RestartAlt,
+                                    title = "Run basic setup again",
+                                    subtitle = "Permissions, Default Phone App, Call Bridge & MCP Link",
+                                    onClick = onRerunSetupWizard,
                                 )
                             }
                         }
@@ -495,72 +515,6 @@ fun PhonexaSettingsScreen(
                                         onCheckedChange = onToggleUseEnglish,
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    SettingsGroupPage.AI_ENGINES -> {
-                        item(key = "ai_engines_bridge") {
-                            SettingsSectionGroup(title = "Keys & Call Bridge") {
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.SettingsEthernet,
-                                    title = "AI services and call audio",
-                                    subtitle = when {
-                                        bridgeBroken -> bridgeState.errorMessage ?: bridgeState.statusDetail
-                                        aiSettings.geminiApiKey.isNotBlank() ->
-                                            "Gemini key configured • Call Bridge $bridgeBadge"
-                                        else ->
-                                            "Add Gemini API key & configure cellular Call Bridge"
-                                    },
-                                    badgeText = bridgeBadge,
-                                    badgeSuccess = bridgeOn,
-                                    badgeError = bridgeBroken,
-                                    badgeWarning = !bridgeOn && !bridgeBroken,
-                                    onClick = {
-                                        focusPersonaSectionOnSetup = false
-                                        showAiSetupSheet = true
-                                    },
-                                )
-                                SettingsDivider()
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.RestartAlt,
-                                    title = "Run setup again",
-                                    subtitle = "Walk through permissions, AI keys, personas & caller groups again",
-                                    onClick = onRerunSetupWizard,
-                                )
-                            }
-                        }
-                        item(key = "ai_speech_diagnostics") {
-                            SettingsSectionGroup(title = "Speech & Diagnostics") {
-                                SettingsSwitchRow(
-                                    icon = Icons.Outlined.GraphicEq,
-                                    title = "Improve Hinglish recognition",
-                                    subtitle = "Refines mixed Hindi/English & digits during live calls",
-                                    checked = aiState.useGroqRescue,
-                                    onCheckedChange = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
-                                )
-                                SettingsDivider()
-                                val curIndic = indicState
-                                val indicReady = curIndic is IndicModelState.Ready
-                                SettingsSwitchRow(
-                                    icon = Icons.Outlined.GraphicEq,
-                                    title = "Offline Hindi recognition",
-                                    subtitle = when (curIndic) {
-                                        is IndicModelState.Ready -> "Installed (${curIndic.sizeMb} MB)"
-                                        is IndicModelState.Downloading -> "Downloading..."
-                                        else -> "Tap Keys & Call Bridge above to download optional 188 MB pack"
-                                    },
-                                    checked = aiState.useIndicHindi && indicReady,
-                                    enabled = indicReady,
-                                    onCheckedChange = { enabled -> AiCallSessionManager.setIndicHindiEnabled(context, enabled) },
-                                )
-                                SettingsDivider()
-                                SettingsNavRow(
-                                    icon = Icons.Outlined.Mic,
-                                    title = "Test the microphone or a recording",
-                                    subtitle = "Test Jarvis STT & voice latency safely without placing a call",
-                                    onClick = { showTestBenchSheet = true },
-                                )
                             }
                         }
                     }
@@ -843,19 +797,16 @@ fun PhonexaSettingsScreen(
         }
     }
 
-    if (showLanguage) {
-        PilotSheet("Language", { showLanguage = false }) {
-            PilotGroup {
-                GroupLanguage.entries.forEach { choice ->
-                    PilotRow(if (choice == GroupLanguage.ADAPTIVE) "Match the caller" else choice.label,
-                        Icons.Outlined.Language, selected = choice == language, divider = choice != GroupLanguage.entries.last()) {
-                        AiVaultStore.updateActivePersonaLanguage(context, choice)
-                        showLanguage = false
-                    }
-                }
-            }
+    if (showMcpLinkSheet) {
+        RelayModalBottomSheet(
+            onDismissRequest = { showMcpLinkSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            McpCloudLinkSheetContent(onDismiss = { showMcpLinkSheet = false })
         }
     }
+
     if (showAiSetupSheet) {
         RelayModalBottomSheet(
             onDismissRequest = { showAiSetupSheet = false },
@@ -876,99 +827,7 @@ fun PhonexaSettingsScreen(
                     AiVaultStore.updateActivePersonaVoice(context, voice)
                 },
                 onDismiss = { showAiSetupSheet = false },
-                initialFocusPersona = focusPersonaSectionOnSetup,
-            )
-        }
-    }
-
-    if (showPersonaStudioSheet) {
-        val studioSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showPersonaStudioSheet = false },
-            sheetState = studioSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            PersonaStudioSheetContent(
-                settings = aiSettings,
-                personas = personas,
-                activePersonaId = activePersonaId,
-                onSwitchPersona = { pid -> AiVaultStore.switchActivePersona(context, pid) },
-                onTryLiveSelfCall = {
-                    showPersonaStudioSheet = false
-                    onTryLiveSelfCall()
-                },
-                onDismiss = { showPersonaStudioSheet = false },
-            )
-        }
-    }
-
-    if (showTestBenchSheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showTestBenchSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AiMicWavTestBenchSheetContent(
-                aiState = aiState,
-                indicState = indicState,
-                onToggleGroqRescue = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
-                onToggleIndicHindi = { enabled -> AiCallSessionManager.setIndicHindiEnabled(context, enabled) },
-                onStartMicTest = onStartMicTest,
-                onPickWavFile = onPickWavForTest,
-                onStopTest = { AiCallSessionManager.stopTestBench(context) },
-                onOpenSetup = {
-                    showTestBenchSheet = false
-                    showAiSetupSheet = true
-                },
-                onDismiss = { showTestBenchSheet = false },
-            )
-        }
-    }
-
-    if (showVoicePickerSheet) {
-        val voiceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showVoicePickerSheet = false },
-            sheetState = voiceSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            GeminiVoicePickerSheetContent(
-                initialVoiceId = activeVoiceId,
-                ownerName = aiSettings.ownerName,
-                activePersonaLabel = activePersonaName,
-                onSelectVoice = { chosenVoice ->
-                    AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
-                },
-                onDismiss = { showVoicePickerSheet = false },
-                initialTonePresetId = activeTone.id,
-                onSelectTonePreset = { chosenTone ->
-                    AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
-                },
-            )
-        }
-    }
-
-    if (showTonePickerSheet) {
-        val toneSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showTonePickerSheet = false },
-            sheetState = toneSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            TonePresetPickerSheetContent(
-                selectedTonePresetId = activeTone.id,
-                activeVoiceId = activeVoiceId,
-                ownerName = aiSettings.ownerName,
-                onSelectTonePreset = { chosenTone ->
-                    AiVaultStore.updateActivePersonaTonePreset(context, chosenTone)
-                },
-                onSelectVoice = { chosenVoice ->
-                    AiVaultStore.updateActivePersonaVoice(context, chosenVoice)
-                },
-                onOpenVoicePicker = {
-                    showTonePickerSheet = false
-                    showVoicePickerSheet = true
-                },
-                onDismiss = { showTonePickerSheet = false },
+                initialFocusPersona = false,
             )
         }
     }

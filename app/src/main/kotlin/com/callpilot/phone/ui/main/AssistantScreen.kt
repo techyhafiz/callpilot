@@ -1,33 +1,16 @@
 package com.callpilot.phone.ui.main
 
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import com.callpilot.phone.ui.components.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.foundation.layout.*
-import com.callpilot.phone.ai.GroupLanguage
-import com.callpilot.phone.ui.ai.GeminiVoicePickerSheetContent
-import com.callpilot.phone.ui.ai.TonePresetPickerSheetContent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,56 +19,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.FactCheck
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.DoNotDisturbOn
-import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Hearing
-import androidx.compose.material.icons.outlined.HourglassTop
-import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PhoneInTalk
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -95,58 +56,55 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.R
+import com.callpilot.phone.ai.AiCallRecord
 import com.callpilot.phone.ai.AiCallSessionManager
-import com.callpilot.phone.ai.AiCommandAndSummaryClient
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
-import com.callpilot.phone.ai.MemoryScope
 import com.callpilot.phone.ai.ScheduledAiCall
 import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.ScheduledCallStatus
 import com.callpilot.phone.ai.bridge.BridgeHealth
+import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.bridge.health
+import com.callpilot.phone.ai.mcp.McpCloudClient
+import com.callpilot.phone.ai.mcp.McpCloudConfigStore
+import com.callpilot.phone.ai.mcp.McpCommandExecutor
+import com.callpilot.phone.ai.policy.CallPolicy
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
 import com.callpilot.phone.ai.stt.IndicConformerManager
-import com.callpilot.phone.ui.ai.AddMemoryRuleSheetContent
-import com.callpilot.phone.ui.ai.AiMicWavTestBenchSheetContent
+import com.callpilot.phone.ui.ai.AiCallDetailSheetContent
 import com.callpilot.phone.ui.ai.AiSetupAndPersonaSheetContent
-import com.callpilot.phone.ui.ai.JarvisFullChatSheetContent
-import com.callpilot.phone.ui.ai.PersonaStudioSheetContent
+import com.callpilot.phone.ui.ai.McpCloudLinkSheetContent
 import com.callpilot.phone.ui.ai.PhonexaSetupWizardSheetContent
-import com.callpilot.phone.ui.ai.ScheduledCallReviewSheetContent
-import com.callpilot.phone.ui.components.RelayAvatar
+import com.callpilot.phone.ui.components.PilotGroup
+import com.callpilot.phone.ui.components.PilotHeading
+import com.callpilot.phone.ui.components.PilotRow
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
 import com.callpilot.phone.ui.components.RelaySettingsIconButton
+import com.callpilot.phone.ui.components.callPilotBackground
 import com.callpilot.phone.ui.components.relayTopBarInsets
-import com.callpilot.phone.ui.theme.RelayDimens
 import com.callpilot.phone.ui.theme.RelayTextTokens
 import com.callpilot.phone.ui.theme.RelayTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import org.fossify.commons.models.contacts.Contact
+import kotlinx.coroutines.withContext
 
-private val ASSISTANT_MODE_CHIPS = listOf(
-    Triple(AssistantMode.BUSY, "Busy", Icons.Outlined.DoNotDisturbOn),
-    Triple(AssistantMode.DRIVING, "Driving", Icons.Outlined.DirectionsCar),
-    Triple(AssistantMode.SLEEPING, "Sleeping", Icons.Outlined.Bedtime),
-    Triple(AssistantMode.EXAM, "Exam", Icons.Outlined.EditNote),
-    Triple(AssistantMode.LECTURE, "Lecture", Icons.Outlined.School),
-    Triple(AssistantMode.OFF, "Off", Icons.Outlined.PowerSettingsNew),
-)
-
+/**
+ * Clean, strictly light-theme Jarvis Status Dashboard.
+ * All Jarvis modes, contact groups, voice/tone/persona, caller rules, and training are configured
+ * via external MCP chatbots (ChatGPT, Meta Muse, Gemini). This screen displays live read-only
+ * status, MCP/Call Bridge health, emergency Pause All AI + offline Busy fallback, and call summaries.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AssistantScreen(
@@ -186,50 +144,29 @@ fun AssistantScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val aiState by AiCallSessionManager.state.collectAsStateWithLifecycle()
-    val modeSchedState by com.callpilot.phone.ai.ModeScheduleManager.state.collectAsStateWithLifecycle()
+    val policyState by CallPolicyStore.state.collectAsStateWithLifecycle()
+    val mcpState by McpCloudConfigStore.state.collectAsStateWithLifecycle()
     val aiSettings by AiSettingsStore.settings.collectAsStateWithLifecycle()
+    val aiState by AiCallSessionManager.state.collectAsStateWithLifecycle()
     val indicState by IndicConformerManager.state.collectAsStateWithLifecycle()
-    val bridgeState by com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.state.collectAsStateWithLifecycle()
-    val savedNotes by AiSettingsStore.notes.collectAsStateWithLifecycle()
+    val bridgeState by PhonexaAdbBridgeManager.state.collectAsStateWithLifecycle()
     val scheduledCalls by AiVaultStore.scheduledCalls.collectAsStateWithLifecycle()
-    val memories by AiVaultStore.memories.collectAsStateWithLifecycle()
-    val chatMessages by AiVaultStore.chatMessages.collectAsStateWithLifecycle()
-    val personas by AiVaultStore.personas.collectAsStateWithLifecycle()
-    val activePersonaId by AiVaultStore.activePersonaId.collectAsStateWithLifecycle()
-    val customModes by AiVaultStore.customModes.collectAsStateWithLifecycle()
-    val activeCustomModeId by AiVaultStore.activeCustomModeId.collectAsStateWithLifecycle()
-    val callerGroups by AiVaultStore.callerGroups.collectAsStateWithLifecycle()
     val callRecords by AiVaultStore.callRecords.collectAsStateWithLifecycle()
-    val trainingRules by AiVaultStore.trainingRules.collectAsStateWithLifecycle()
-    val contactAliases by AiVaultStore.contactAliases.collectAsStateWithLifecycle()
-    val encryptedWithKeystore by AiVaultStore.encryptedWithKeystore.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        CallPolicyStore.ensureLoaded(context)
+        McpCloudConfigStore.ensureLoaded(context)
         AiSettingsStore.ensureLoaded(context)
         AiVaultStore.ensureLoaded(context)
-        com.callpilot.phone.ai.ModeScheduleManager.resolveAndSyncCurrentMode(context, scheduleAlarms = false)
-        com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager.refreshStatus(context)
+        PhonexaAdbBridgeManager.refreshStatus(context)
     }
 
-    var showModeScheduleSheet by remember { mutableStateOf(false) }
-    var modeScheduleSeed by remember { mutableStateOf(AssistantMode.BUSY) }
-    var showAskAiSheet by remember { mutableStateOf(false) }
-    var showTestBenchSheet by remember { mutableStateOf(false) }
-    var showAiSetupSheet by remember { mutableStateOf(false) }
+    var showMcpLinkSheet by remember { mutableStateOf(false) }
+    var showBridgeKeySheet by remember { mutableStateOf(false) }
     var showSetupWizardSheet by remember { mutableStateOf(false) }
-    var memoryScope by remember { mutableStateOf(MemoryScope.CONTACT_SPECIFIC) }
-    var showAddMemorySheet by remember { mutableStateOf(false) }
-    var showScheduleCallSheet by remember { mutableStateOf(false) }
-    var showFullJarvisChat by remember { mutableStateOf(false) }
-    var showTrainingStudioSheet by remember { mutableStateOf(false) }
-    var teachingFeedbackMessage by remember { mutableStateOf<com.callpilot.phone.ai.JarvisChatMessage?>(null) }
-    var showSchedulesSheet by remember { mutableStateOf(false) }
-    var showMemorySheet by remember { mutableStateOf(false) }
-    var showPersonasSheet by remember { mutableStateOf(false) }
-    var showGroupsQuickSheet by remember { mutableStateOf(false) }
-    var modeForReview by remember { mutableStateOf<com.callpilot.phone.ai.ScheduledModeRule?>(null) }
-    var reviewingSchedule by remember { mutableStateOf<ScheduledAiCall?>(null) }
+    var inspectingPolicy by remember { mutableStateOf<CallPolicy?>(null) }
+    var inspectingCallRecord by remember { mutableStateOf<AiCallRecord?>(null) }
+    var syncingNow by remember { mutableStateOf(false) }
 
     val wizardTriggerTick by (showWizardTriggerFlow?.collectAsStateWithLifecycle()
         ?: remember { mutableLongStateOf(0L) })
@@ -240,1080 +177,354 @@ fun AssistantScreen(
         }
     }
 
-    val fullChatTriggerTick by (openFullChatTriggerFlow?.collectAsStateWithLifecycle()
-        ?: remember { mutableLongStateOf(0L) })
-    LaunchedEffect(fullChatTriggerTick) {
-        if (fullChatTriggerTick > 0L) {
-            showAiSetupSheet = false
-            showFullJarvisChat = true
-            onConsumeFullChatTrigger()
-        }
-    }
-
     val bridgeSetupTriggerTick by (openBridgeSetupTriggerFlow?.collectAsStateWithLifecycle()
         ?: remember { mutableLongStateOf(0L) })
     LaunchedEffect(bridgeSetupTriggerTick) {
         if (bridgeSetupTriggerTick > 0L) {
-            showFullJarvisChat = false
-            showSetupWizardSheet = false
-            showAiSetupSheet = true
+            showBridgeKeySheet = true
             onConsumeBridgeSetupTrigger()
         }
     }
 
-    var commandInput by remember { mutableStateOf("") }
-    var isCommandBusy by remember { mutableStateOf(false) }
-    var isListeningForCommand by remember { mutableStateOf(false) }
-    var voiceRepliesEnabled by remember { mutableStateOf(false) }
-    var voiceNotice by remember { mutableStateOf<String?>(null) }
-    val speechRecognizerHolder = remember { arrayOfNulls<SpeechRecognizer>(1) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { speechRecognizerHolder[0]?.destroy() }
-            speechRecognizerHolder[0] = null
-            com.callpilot.phone.ai.GeminiTtsPreviewClient.stop()
-        }
-    }
-
-    fun copyJarvisText(value: String) {
-        if (value.isBlank()) return
-        runCatching {
-            val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            cb?.setPrimaryClip(android.content.ClipData.newPlainText("CallPilot Jarvis", value))
-            android.widget.Toast.makeText(context, "Copied to clipboard", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun speakJarvisReplyIfEnabled(text: String) {
-        if (!voiceRepliesEnabled || text.isBlank()) return
-        val cleanSpeak = text.lines().firstOrNull { it.isNotBlank() }?.take(220) ?: return
-        com.callpilot.phone.ai.GeminiTtsPreviewClient.speakPreview(
-            context = context,
-            text = cleanSpeak,
-            voiceName = AiVaultStore.effectiveVoiceName(context),
-        )
-    }
-
-    fun submitJarvisCommand(rawText: String) {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty() || isCommandBusy) return
-        commandInput = ""
-        voiceNotice = null
-        isCommandBusy = true
-        scope.launch {
-            val res = AiCommandAndSummaryClient.sendJarvisChatMessage(
-                context = context,
-                userInput = trimmed,
-                contacts = uiState.contacts,
-                recentCalls = uiState.recentCalls,
-                onModeChange = onSelectMode,
-            )
-            isCommandBusy = false
-            speakJarvisReplyIfEnabled(res.reply)
-        }
-    }
-
-    fun handleJarvisQuickAction(action: com.callpilot.phone.ai.JarvisQuickAction) {
-        com.callpilot.phone.ui.ai.JarvisQuickActionDispatcher.dispatch(
-            context = context,
-            action = action,
-            onSendPrompt = ::submitJarvisCommand,
-            onOpenWizard = {
-                showFullJarvisChat = false
-                showSetupWizardSheet = true
-            },
-            onOpenTraining = {
-                showTrainingStudioSheet = true
-            },
-            onSelectMode = onSelectMode,
-            onTriggerScheduledCallNow = onTriggerScheduledCallNow,
-            onPlaceDirectCall = onPlaceDirectCall,
-            onPlaceAiCall = onPlaceAiCall,
-            onBlockPhoneNumber = onBlockPhoneNumber,
-            onUnblockPhoneNumber = onUnblockPhoneNumber,
-        )
-    }
-
-    fun handleAssignSelectedContacts(
-        groupName: String,
-        selected: List<com.callpilot.phone.ai.ListedContactCandidate>,
-    ) {
-        if (selected.isEmpty()) return
-        scope.launch {
-            val synced = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                AiVaultStore.addMembersToGroup(
-                    context = context,
-                    groupName = groupName,
-                    members = selected.map { it.name to it.phoneNumber },
-                )
-                com.callpilot.phone.helpers.ContactCategoryHelper.assignContactsToGroup(
-                    context = context,
-                    contactIds = selected.mapNotNull { c -> c.contactId.takeIf { it > 0L } },
-                    groupTitle = groupName,
-                )
-            }
-            val syncTag = if (synced > 0) " (Contacts synced)" else ""
-            AiVaultStore.appendChatMessage(
-                context = context,
-                isUser = false,
-                text = "Consider it handled, Sir. Added ${selected.size} contact${if (selected.size == 1) "" else "s"} to $groupName.",
-                actionBadges = listOf("Added ${selected.size} -> $groupName$syncTag"),
-            )
-        }
-    }
-
-    fun startSpeechRecognition() {
-        runCatching {
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                voiceNotice = "Voice recognition unavailable — type below"
-                return
-            }
-            speechRecognizerHolder[0]?.destroy()
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-            speechRecognizerHolder[0] = recognizer
-            recognizer.setRecognitionListener(
-                object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        isListeningForCommand = true
-                        voiceNotice = "Listening..."
-                    }
-
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        isListeningForCommand = false
-                    }
-
-                    override fun onError(error: Int) {
-                        isListeningForCommand = false
-                        voiceNotice = "Didn't catch that — tap mic or type"
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        isListeningForCommand = false
-                        voiceNotice = null
-                        val spoken = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (spoken.isNotBlank()) {
-                            submitJarvisCommand(spoken)
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (partial.isNotBlank()) {
-                            commandInput = partial
-                        }
-                    }
-
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                },
-            )
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            }
-            recognizer.startListening(intent)
-        }.onFailure {
-            isListeningForCommand = false
-            voiceNotice = "Voice error — type your message"
-        }
-    }
-
-    fun toggleMicCapture() {
-        if (isListeningForCommand) {
-            runCatching { speechRecognizerHolder[0]?.stopListening() }
-            isListeningForCommand = false
-            voiceNotice = null
-        } else {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (granted) startSpeechRecognition() else onRequestMicPermissionForCommand()
-        }
-    }
-
-    val voiceTriggerTick by (voiceCommandTriggerFlow?.collectAsStateWithLifecycle()
-        ?: remember { mutableLongStateOf(0L) })
-    LaunchedEffect(voiceTriggerTick) {
-        if (voiceTriggerTick > 0L) {
-            startSpeechRecognition()
-            onConsumeVoiceCommandTrigger()
-        }
-    }
-
-    val activePersona = personas.firstOrNull { it.id == activePersonaId } ?: AiVaultStore.DEFAULT_JARVIS_PERSONA
-    val pendingSchedulesCount = scheduledCalls.count {
+    val nowMs = System.currentTimeMillis()
+    val activePolicies = policyState.policies.filter { PolicyEvaluator.isPolicyActiveNow(it, nowMs) }
+    val pendingSchedules = scheduledCalls.filter {
         it.status == ScheduledCallStatus.PENDING || it.status == ScheduledCallStatus.FAILED
     }
-    val attentionCount = callRecords.count { (it.needsAttention || it.callbackRequested) && !it.attentionDismissed } +
-        savedNotes.count {
-            !it.dismissed && (
-                it.callbackRequested ||
-                    it.urgency.equals("high", ignoreCase = true) ||
-                    it.kind.equals("reminder", ignoreCase = true)
-                )
-        }
+    val recentAiCalls = callRecords.filter { it.direction != "self" }.take(8)
+    val identity = policyState.voiceIdentity
 
-    var showVoices by remember { mutableStateOf(false) }
-    var showLanguages by remember { mutableStateOf(false) }
-    var showModes by remember { mutableStateOf(false) }
-    var showTiming by remember { mutableStateOf(false) }
-    var showTones by remember { mutableStateOf(false) }
-    var showCreateCustomMode by remember { mutableStateOf(false) }
-    var scheduleLater by remember { mutableStateOf(false) }
-    val mode = uiState.assistantMode
-    val activeCustomMode = customModes.firstOrNull { it.id == activeCustomModeId }
-    val modeDisplayLabel = activeCustomMode?.name ?: mode.label
-    val showAnsweringMode = uiState.showJarvisModeBar || mode != AssistantMode.OFF || activeCustomMode != null
-    val expiresAt = maxOf(uiState.activeModeExpiresAtMs, modeSchedState.activeExpiresAtMs)
-    val activeVoice = if (activePersona.isLockedDefault) aiSettings.voiceName else activePersona.voiceName
-    val activeTone = AiVaultStore.tonePresetFor(activePersona.tonePresetId)
-    val openSchedule: (Boolean) -> Unit = { later ->
-        scheduleLater = later
-        showTiming = false
-        showModes = false
-        modeScheduleSeed = mode.takeUnless { it == AssistantMode.OFF } ?: AssistantMode.BUSY
-        showModeScheduleSheet = true
+    val statusHeadline = when {
+        policyState.globalAiPaused -> "All AI Paused"
+        policyState.offlineBusyFallbackActive -> "Busy (Offline Fallback)"
+        !policyState.initialized -> "Not Initialized Yet"
+        activePolicies.isNotEmpty() -> activePolicies.first().name
+        else -> "Normal Dialer (Standby)"
     }
+    val statusSubtext = when {
+        policyState.globalAiPaused ->
+            "Calls ring normally on your phone until you resume."
+        policyState.offlineBusyFallbackActive ->
+            "Local fallback active while offline. Repeat callers ring through."
+        !policyState.initialized ->
+            "Link CallPilot in ChatGPT or Meta Muse and ask it to initialize CallPilot."
+        activePolicies.isNotEmpty() -> {
+            val firstExp = activePolicies.first().matcher.expiresAtMs
+            val expText = firstExp?.let { "Until ${McpCommandExecutor.formatIsoIst(it).substring(11, 16)} IST · " }.orEmpty()
+            "$expText${activePolicies.size} active policy(s) · ${identity.globalNeverShare.size} safety locks"
+        }
+        else ->
+            "${identity.assistantName} · ${identity.defaultVoice} · ${identity.defaultTone} · ${identity.defaultLanguage}"
+    }
+
+    val bridgeBadge = when (bridgeState.health) {
+        BridgeHealth.ON -> "ON"
+        BridgeHealth.BROKEN -> "Broken"
+        BridgeHealth.OFF -> "OFF"
+    }
+    val mcpBadge = when {
+        mcpState.isReadyForPush -> "Ready"
+        mcpState.isPaired -> "Paired"
+        else -> "Not linked"
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize().callPilotBackground().relayTopBarInsets().testTag("jarvis_list"),
+        modifier = modifier
+            .fillMaxSize()
+            .callPilotBackground()
+            .relayTopBarInsets()
+            .testTag("jarvis_list"),
         state = listState,
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item("heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(com.callpilot.phone.R.drawable.callpilot_logo), null, Modifier.size(36.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(aiSettings.assistantName.ifBlank { "Jarvis" }, Modifier.weight(1f), style = RelayTextTokens.displayLgMobile)
+                Image(painterResource(R.drawable.callpilot_logo), null, Modifier.size(34.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = identity.assistantName.ifBlank { "Jarvis" },
+                    modifier = Modifier.weight(1f),
+                    style = RelayTextTokens.displayLgMobile,
+                )
                 RelaySettingsIconButton(onClick = onOpenSettings)
             }
         }
-        item("conversation") {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                JarvisOrb(146.dp, Modifier.padding(vertical = 10.dp).clip(CircleShape)
-                    .semantics { contentDescription = if (aiState.isSelfCall) "Resume voice chat" else "Start voice chat" }
-                    .clickable(role = Role.Button, onClick = onStartSelfCall))
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(onClick = onStartSelfCall, modifier = Modifier.weight(1.8f).heightIn(min = 52.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
-                        Icon(Icons.Outlined.Mic, null, Modifier.size(21.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (aiState.isSelfCall) "Return to call" else "Talk to ${aiSettings.assistantName}", style = RelayTextTokens.titleMd)
-                    }
-                    FilledTonalButton(onClick = { showFullJarvisChat = true }, modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
-                        Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(19.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Chat", style = RelayTextTokens.titleMd)
-                    }
-                }
-            }
-        }
-        if (aiSettings.geminiApiKey.isBlank() || bridgeState.health == BridgeHealth.BROKEN) {
-            item("connection") {
-                PilotGroup {
-                    PilotRow(if (aiSettings.geminiApiKey.isBlank()) "Connect Jarvis" else "Check call audio",
-                        Icons.Outlined.Link, divider = false) { showAiSetupSheet = true }
-                }
-            }
-        }
-        item("calls") {
-            PilotHeading("Calls", "Schedule") { showSchedulesSheet = true }
-            PilotGroup {
-                PilotRow("Call for me", Icons.Outlined.PhoneInTalk, divider = showAnsweringMode || pendingSchedulesCount > 0) {
-                    showAskAiSheet = true
-                }
-                if (showAnsweringMode) {
-                    PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, modeDisplayLabel,
-                        detail = if (expiresAt > System.currentTimeMillis()) "Until ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(expiresAt))}" else null,
-                        divider = pendingSchedulesCount > 0) { showModes = true }
-                }
-                if (pendingSchedulesCount > 0) {
-                    PilotRow("Scheduled calls", Icons.Outlined.Event, pendingSchedulesCount.toString(), divider = false) {
-                        showSchedulesSheet = true
-                    }
-                }
-            }
-        }
-        item("personalise") {
-            PilotHeading("Personalise", "Memory") { showMemorySheet = true }
-            PilotGroup {
-                PilotRow("Voice", Icons.Outlined.GraphicEq, AiSettingsStore.voiceDisplayLabel(activeVoice)) { showVoices = true }
-                PilotRow("Tone", Icons.Outlined.RecordVoiceOver, activeTone.label) { showTones = true }
-                PilotRow("Personality", Icons.Outlined.Psychology, activePersona.name) { showPersonasSheet = true }
-                PilotRow("Language", Icons.Outlined.Language, if (activePersona.defaultLanguage == GroupLanguage.ADAPTIVE) "Match the caller" else activePersona.defaultLanguage.label, divider = false) { showLanguages = true }
-            }
-        }
-        item("tools") {
-            PilotHeading("Manage")
-            PilotGroup {
-                if (!showAnsweringMode) PilotRow("Answering mode", Icons.Outlined.PowerSettingsNew, modeDisplayLabel) { showModes = true }
-                PilotRow("Teach Jarvis", Icons.Outlined.School) { showTrainingStudioSheet = true }
-                PilotRow("Caller groups", Icons.Outlined.GroupAdd, callerGroups.size.toString()) { showGroupsQuickSheet = true }
-                PilotRow("Connection and audio", Icons.Outlined.Hearing) { showAiSetupSheet = true }
-                PilotRow("Test a call", Icons.Outlined.Mic, divider = false) { showTestBenchSheet = true }
-            }
-        }
-    }
 
-    if (showVoices) {
-        RelayModalBottomSheet(onDismissRequest = { showVoices = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface) {
-            GeminiVoicePickerSheetContent(
-                initialVoiceId = activeVoice, ownerName = aiSettings.ownerName,
-                onSelectVoice = { AiVaultStore.updateActivePersonaVoice(context, it) },
-                onDismiss = { showVoices = false },
-                initialTonePresetId = activeTone.id,
-                onSelectTonePreset = { AiVaultStore.updateActivePersonaTonePreset(context, it) },
-            )
-        }
-    }
-    if (showTones) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showTones = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            TonePresetPickerSheetContent(
-                selectedTonePresetId = activeTone.id,
-                activeVoiceId = activeVoice,
-                ownerName = aiSettings.ownerName,
-                onSelectTonePreset = { AiVaultStore.updateActivePersonaTonePreset(context, it) },
-                onSelectVoice = { AiVaultStore.updateActivePersonaVoice(context, it) },
-                onOpenVoicePicker = {
-                    showTones = false
-                    showVoices = true
-                },
-                onDismiss = { showTones = false },
-            )
-        }
-    }
-    if (showLanguages) {
-        PilotSheet("Language", { showLanguages = false }) {
-            PilotGroup {
-                GroupLanguage.entries.forEach { choice ->
-                    PilotRow(if (choice == GroupLanguage.ADAPTIVE) "Match the caller" else choice.label,
-                        Icons.Outlined.Language, selected = activePersona.defaultLanguage == choice,
-                        divider = choice != GroupLanguage.entries.last()) {
-                        AiVaultStore.updateActivePersonaLanguage(context, choice)
-                        showLanguages = false
-                    }
-                }
-            }
-            Text("Caller and group preferences take priority.", style = RelayTextTokens.bodyMd)
-        }
-    }
-    if (showModes) {
-        PilotSheet("Answering mode", { showModes = false }) {
-            PilotGroup {
-                ASSISTANT_MODE_CHIPS.sortedBy { it.first != AssistantMode.OFF }.forEachIndexed { idx, (choice, label, icon) ->
-                    val detail = when (choice) {
-                        AssistantMode.OFF -> "Jarvis answers only when you ask."
-                        AssistantMode.BUSY -> "Takes messages. Only urgent calls reach you."
-                        AssistantMode.DRIVING -> "Keeps calls brief. Urgent calls only."
-                        AssistantMode.SLEEPING -> "Speaks softly. Only emergencies reach you."
-                        AssistantMode.EXAM -> "No interruptions, even for emergencies."
-                        AssistantMode.LECTURE -> "Says you’re in class. Emergencies only."
-                    }
-                    val isSelected = activeCustomMode == null && mode == choice
-                    PilotRow(
-                        title = label,
-                        icon = icon,
-                        detail = detail,
-                        selected = isSelected,
-                        divider = idx != ASSISTANT_MODE_CHIPS.lastIndex || customModes.isNotEmpty(),
+        item("status_hero") {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = RelayTheme.colors.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AiVaultStore.clearActiveCustomMode(context)
-                        if (mode != choice || activeCustomMode != null) onSelectMode(choice)
-                        showModes = false
-                        showTiming = choice != AssistantMode.OFF
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(statusHeadline, style = RelayTextTokens.headlineMd)
+                            Text(
+                                text = statusSubtext,
+                                style = RelayTextTokens.bodySm,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-                customModes.forEachIndexed { idx, cm ->
-                    val isSelected = activeCustomMode?.id == cm.id
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            PilotRow(
-                                title = cm.name,
-                                icon = Icons.Outlined.AutoAwesome,
-                                detail = cm.behaviorDirective,
-                                selected = isSelected,
-                                divider = idx != customModes.lastIndex,
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!policyState.initialized && !mcpState.isPaired) {
+                            Button(
+                                onClick = { showMcpLinkSheet = true },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                             ) {
-                                AiVaultStore.activateCustomMode(context, cm.id)
-                                onSelectMode(AssistantMode.BUSY)
-                                showModes = false
-                                showTiming = true
+                                Text("Link MCP Worker")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    val nextPaused = !policyState.globalAiPaused
+                                    CallPolicyStore.setGlobalAiPaused(context, nextPaused)
+                                    if (nextPaused) onSelectMode(AssistantMode.OFF)
+                                },
+                                shape = CircleShape,
+                                colors = if (policyState.globalAiPaused) {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = RelayTheme.colors.successContainer,
+                                        contentColor = RelayTheme.colors.onSuccessContainer,
+                                    )
+                                } else {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (policyState.globalAiPaused) {
+                                        Icons.Outlined.PlayCircleOutline
+                                    } else {
+                                        Icons.Outlined.PauseCircleOutline
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (policyState.globalAiPaused) "Resume AI" else "Turn Off AI")
                             }
                         }
-                        IconButton(
-                            onClick = { AiVaultStore.deleteCustomMode(context, cm.id) },
+
+                        OutlinedButton(
+                            onClick = {
+                                val nextBusy = !policyState.offlineBusyFallbackActive
+                                CallPolicyStore.setOfflineBusyFallback(context, nextBusy)
+                                onSelectMode(if (nextBusy) AssistantMode.BUSY else AssistantMode.OFF)
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.heightIn(min = 44.dp),
                         ) {
-                            Icon(Icons.Outlined.DeleteOutline, "Delete ${cm.name}")
+                            Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (policyState.offlineBusyFallbackActive) "Busy: ON" else "Offline Busy")
                         }
                     }
                 }
             }
-            OutlinedButton(
-                onClick = {
-                    showModes = false
-                    showCreateCustomMode = true
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                shape = CircleShape,
-            ) {
-                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Create custom mode")
-            }
-            Text("In an active mode, Jarvis answers after 3 seconds. Caller rules still apply.", style = RelayTextTokens.bodyMd)
-            if (expiresAt > System.currentTimeMillis() && mode != AssistantMode.OFF) {
-                TextButton(onClick = {
-                    onClearModeTimer?.invoke() ?: onSelectMode(mode)
-                    showModes = false
-                }) { Text("Clear timer") }
-            }
-            TextButton(onClick = { openSchedule(true) }) { Text("Schedule a mode") }
         }
-    }
-    if (showCreateCustomMode) {
-        PilotSheet("Create custom mode", { showCreateCustomMode = false }) {
-            var modeName by remember { mutableStateOf("") }
-            var directive by remember { mutableStateOf("") }
-            var allowHandoff by remember { mutableStateOf(true) }
-            var selectedToneId by remember { mutableStateOf<String?>(null) }
-            OutlinedTextField(
-                value = modeName,
-                onValueChange = { modeName = it },
-                label = { Text("Mode name") },
-                placeholder = { Text("e.g. Party, Gym, Focus") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = directive,
-                onValueChange = { directive = it },
-                label = { Text("What should Jarvis tell callers?") },
-                placeholder = { Text("e.g. I'm at a party right now and will call back later") },
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Allow urgent handoffs", style = RelayTextTokens.titleMd, modifier = Modifier.weight(1f))
-                Switch(checked = allowHandoff, onCheckedChange = { allowHandoff = it })
-            }
-            Text(
-                "Optional tone preset",
-                style = RelayTextTokens.labelMd,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = selectedToneId == null,
-                    onClick = { selectedToneId = null },
-                    label = { Text("Default") },
-                )
-                AiVaultStore.TONE_PRESET_CATALOG.forEach { preset ->
-                    FilterChip(
-                        selected = selectedToneId == preset.id,
-                        onClick = { selectedToneId = preset.id },
-                        label = { Text(preset.label) },
-                    )
-                }
-            }
-            Button(
-                enabled = modeName.trim().isNotEmpty(),
-                onClick = {
-                    val created = AiVaultStore.upsertCustomMode(
-                        context = context,
-                        name = modeName.trim(),
-                        behaviorDirective = directive.trim(),
-                        allowHandoff = allowHandoff,
-                        tonePresetId = selectedToneId,
-                        activateNow = true,
-                    )
-                    onSelectMode(AssistantMode.BUSY)
-                    showCreateCustomMode = false
-                    android.widget.Toast.makeText(
-                        context,
-                        "${created.name} mode active",
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = CircleShape,
-            ) {
-                Text("Save & activate mode")
-            }
-        }
-    }
-    if (showTiming) {
-        PilotSheet("How long should ${mode.label} stay on?", { showTiming = false }) {
-            PilotGroup {
-                listOf("Until I turn it off" to null, "30 minutes" to 30, "1 hour" to 60, "2 hours" to 120).forEach { (label, minutes) ->
-                    PilotRow(label, Icons.Outlined.Schedule) {
-                        if (minutes == null) onSelectMode(mode)
-                        else onSelectModeWithTimer?.invoke(mode, minutes, AssistantMode.OFF)
-                            ?: com.callpilot.phone.ai.ModeScheduleManager.activateMode(context, mode, minutes, revertTo = AssistantMode.OFF)
-                        showTiming = false
-                    }
-                }
-                PilotRow("Custom time", Icons.Outlined.Event, divider = false) { openSchedule(false) }
-            }
-        }
-    }
 
-    if (showSchedulesSheet) {
-        val pending = scheduledCalls.filter { it.status == ScheduledCallStatus.PENDING || it.status == ScheduledCallStatus.FAILED }
-        val modes = (uiState.scheduledModes + modeSchedState.scheduledModes).distinctBy { it.id }
-        val agenda = pending.map { call ->
-            ScheduleEntry(
-                call.scheduledAtMs, call.recipientName.ifBlank { call.phoneNumber }, Icons.Outlined.PhoneInTalk,
-                if (call.status == ScheduledCallStatus.FAILED) "Failed · ${call.objective}" else call.objective,
-            ) {
-                showSchedulesSheet = false
-                reviewingSchedule = call
-            }
-        } + modes.map { rule ->
-            ScheduleEntry(
-                rule.startsAtMs, "${rule.mode.label} mode", Icons.Outlined.PowerSettingsNew,
-                rule.endsAtMs?.let { "Until ${ScheduledAiCallScheduler.formatScheduleTimeIst(it)}" } ?: "Until turned off",
-            ) {
-                showSchedulesSheet = false
-                modeForReview = rule
-            }
-        }
-        PilotSheet("Schedule", { showSchedulesSheet = false }) {
-            PilotGroup {
-                PilotRow("Schedule a call", Icons.Outlined.PhoneInTalk) {
-                    showSchedulesSheet = false
-                    showScheduleCallSheet = true
-                }
-                PilotRow("Schedule a mode", Icons.Outlined.PowerSettingsNew, divider = false) {
-                    showSchedulesSheet = false
-                    openSchedule(true)
-                }
-            }
-            if (pending.isNotEmpty() && !ScheduledAiCallScheduler.canScheduleExactAlarms(context)) {
-                TextButton(onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) }) {
-                    Text("Allow exact alarms for on-time calls")
-                }
-            }
-            if (agenda.isEmpty()) {
-                Text("Nothing scheduled", style = RelayTextTokens.bodyLg, modifier = Modifier.padding(vertical = 14.dp))
-            } else {
-                PilotHeading("Upcoming (${agenda.size})")
-                PilotGroup {
-                    agenda.sortedBy { it.time }.forEachIndexed { index, entry ->
-                        PilotRow(entry.title, entry.icon,
-                            detail = "${ScheduledAiCallScheduler.formatScheduleTimeIst(entry.time)} · ${entry.detail}",
-                            divider = index < agenda.lastIndex, action = entry.open)
-                    }
-                }
-            }
-        }
-    }
-    modeForReview?.let { rule ->
-        AlertDialog(
-            onDismissRequest = { modeForReview = null },
-            title = { Text("${rule.mode.label} mode") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Starts ${ScheduledAiCallScheduler.formatScheduleTimeIst(rule.startsAtMs)}")
-                    Text(rule.endsAtMs?.let { "Returns to ${rule.revertTo.label} at ${ScheduledAiCallScheduler.formatScheduleTimeIst(it)}" }
-                        ?: "Until turned off")
-                }
-            },
-            confirmButton = { TextButton(onClick = { modeForReview = null; showSchedulesSheet = true }) { Text("Keep") } },
-            dismissButton = { TextButton(onClick = {
-                onCancelScheduledMode?.invoke(rule.id)
-                    ?: com.callpilot.phone.ai.ModeScheduleManager.cancelScheduledMode(context, rule.id)
-                modeForReview = null
-                showSchedulesSheet = true
-            }) { Text("Cancel schedule", color = MaterialTheme.colorScheme.error) } },
-        )
-    }
-
-    if (showMemorySheet) {
-        var query by remember { mutableStateOf("") }
-        val openEditor: (MemoryScope) -> Unit = { initial ->
-            memoryScope = initial
-            showMemorySheet = false
-            showAddMemorySheet = true
-        }
-        val matching = memories.filter {
-            it.instruction.contains(query, true) || it.targetContactName.orEmpty().contains(query, true)
-        }
-        PilotSheet("Memory", { showMemorySheet = false }) {
-            RelaySearchBar(query, { query = it }, placeholder = "Search memory")
-            listOf("Personal notes" to MemoryScope.OWNER_PRIVATE, "Instructions" to MemoryScope.CONTACT_SPECIFIC).forEach { (label, scopeType) ->
-                PilotHeading(label, "+ Add") { openEditor(scopeType) }
-                val rows = matching.filter { (it.scope == MemoryScope.OWNER_PRIVATE) == (scopeType == MemoryScope.OWNER_PRIVATE) }
-                PilotGroup {
-                    if (rows.isEmpty()) Text(
-                        if (query.isNotBlank()) "No matches" else if (scopeType == MemoryScope.OWNER_PRIVATE)
-                            "Only you can use these notes." else "Tell Jarvis how to handle calls.",
-                        Modifier.padding(16.dp), style = RelayTextTokens.bodyMd,
-                    )
-                    rows.forEachIndexed { index, rule ->
-                        val expired = rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true
-                        val audience = when (rule.scope) {
-                            MemoryScope.OWNER_PRIVATE -> "Only you"
-                            MemoryScope.CONTACT_SPECIFIC -> rule.targetContactName ?: "Saved contact"
-                            MemoryScope.GENERAL_CALLERS -> "All callers"
+        item("connection_health") {
+            PilotHeading("Connections", if (syncingNow) "Syncing..." else "Sync") {
+                if (!syncingNow && mcpState.isPaired) {
+                    syncingNow = true
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            McpCloudClient.drainPendingQueue(context, timeoutMs = 8_000L)
                         }
-                        val expiry = rule.expiresAtMs?.let {
-                            if (expired) " · Expired" else " · Until ${com.callpilot.phone.ai.ModeScheduleManager.formatClockIst(it, System.currentTimeMillis())}"
-                        }.orEmpty()
-                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(rule.instruction, style = RelayTextTokens.bodyLg)
-                                Text("$audience · ${rule.timeWindow.shortLabel}$expiry", style = RelayTextTokens.bodySm,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = rule.enabled, enabled = !expired,
-                                onCheckedChange = { AiVaultStore.toggleMemoryEnabled(context, rule.id, it) })
-                            IconButton(onClick = { AiVaultStore.deleteMemory(context, rule.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, "Delete ${rule.instruction}")
-                            }
-                        }
-                        if (index < rows.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp))
+                        syncingNow = false
+                        val msg = if (res.ok) "Synced (${res.appliedCount} applied)" else (res.error ?: "Sync failed")
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
+                } else if (!mcpState.isPaired) {
+                    showMcpLinkSheet = true
                 }
             }
-            val expired = matching.filter { rule -> rule.expiresAtMs?.let { it <= System.currentTimeMillis() } == true }
-            if (expired.isNotEmpty()) TextButton(onClick = {
-                expired.forEach { AiVaultStore.deleteMemory(context, it.id) }
-            }) { Text("Clear ${expired.size} expired rules") }
-            PilotHeading("Names and words")
             PilotGroup {
-                val aliases = contactAliases.filter { it.alias.contains(query, true) || it.contactName.contains(query, true) }
-                PilotRow("Nicknames", Icons.Outlined.People, aliases.size.toString(),
-                    detail = aliases.joinToString(limit = 3) { it.alias }) { showMemorySheet = false; showTrainingStudioSheet = true }
-                PilotRow("Dictionary", Icons.Outlined.MenuBook, aiSettings.dictionaryEntries.size.toString(), divider = false) {
-                    context.startActivity(Intent(context, com.callpilot.phone.activities.AiDictionaryActivity::class.java))
+                PilotRow(
+                    title = "MCP Cloud Link",
+                    icon = if (mcpState.isPaired) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                    value = mcpBadge,
+                    detail = mcpState.lastActionSummary.ifBlank {
+                        if (mcpState.isPaired) "${mcpState.workerUrl}/mcp" else "Tap to pair Cloudflare Worker"
+                    },
+                    divider = true,
+                ) { showMcpLinkSheet = true }
+
+                PilotRow(
+                    title = "Call Audio Bridge",
+                    icon = Icons.Outlined.Hearing,
+                    value = bridgeBadge,
+                    detail = if (bridgeState.health == BridgeHealth.BROKEN) {
+                        bridgeState.errorMessage ?: "Bridge needs attention — tap to fix"
+                    } else {
+                        null
+                    },
+                    divider = aiSettings.geminiApiKey.isBlank(),
+                ) { showBridgeKeySheet = true }
+
+                if (aiSettings.geminiApiKey.isBlank()) {
+                    PilotRow(
+                        title = "Gemini API Key",
+                        icon = Icons.Outlined.Key,
+                        value = "Missing",
+                        detail = "Required on-device for live call voice",
+                        divider = false,
+                    ) { showBridgeKeySheet = true }
                 }
             }
         }
-    }
 
-    if (showPersonasSheet) {
-        val studioSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showPersonasSheet = false },
-            sheetState = studioSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            PersonaStudioSheetContent(
-                settings = aiSettings,
-                personas = personas,
-                activePersonaId = activePersonaId,
-                onSwitchPersona = { pid -> AiVaultStore.switchActivePersona(context, pid) },
-                onTryLiveSelfCall = {
-                    showPersonasSheet = false
-                    onStartSelfCall()
-                },
-                onDismiss = { showPersonasSheet = false },
-            )
-        }
-    }
-
-    if (showGroupsQuickSheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showGroupsQuickSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = RelayDimens.pageMargin)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        item("compiled_policies") {
+            PilotHeading("Policies (via MCP · ${policyState.policies.size})")
+            PilotGroup {
+                if (policyState.policies.isEmpty()) {
                     Text(
-                        text = "Caller groups (${callerGroups.size})",
-                        style = RelayTextTokens.titleLg,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "No policies yet. Ask ChatGPT or Meta Muse to initialize CallPilot and define your modes, groups, and caller rules.",
+                        style = RelayTextTokens.bodyMd,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
                     )
-                    Surface(
-                        onClick = {
-                            showGroupsQuickSheet = false
-                            showSetupWizardSheet = true
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = "Import",
-                            style = RelayTextTokens.labelMd,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                } else {
+                    policyState.policies.forEachIndexed { idx, policy ->
+                        val isActiveNow = PolicyEvaluator.isPolicyActiveNow(policy, nowMs)
+                        val actionLabel = when (policy.routing.action) {
+                            PolicyRoutingAction.SCREEN_WITH_AI -> "AI Screen"
+                            PolicyRoutingAction.RING_DIRECTLY -> "Ring"
+                            PolicyRoutingAction.SILENCE_RING -> "Silence"
+                            PolicyRoutingAction.REJECT_CALL -> "Reject"
+                        }
+                        val statusTag = if (isActiveNow) actionLabel else "Inactive"
+                        val detailBits = buildList {
+                            add(policy.matcher.target.name.lowercase().replace('_', ' '))
+                            add("handoff: ${policy.handoff.mode.name.lowercase().replace('_', ' ')}")
+                            if (policy.routing.repeatCallerBypass.enabled) {
+                                add("${policy.routing.repeatCallerBypass.minCalls}x/${policy.routing.repeatCallerBypass.windowMinutes}m rings")
+                            }
+                        }.joinToString(" · ")
+                        PilotRow(
+                            title = policy.name,
+                            icon = Icons.Outlined.Shield,
+                            value = statusTag,
+                            detail = detailBits,
+                            selected = isActiveNow,
+                            divider = idx < policyState.policies.lastIndex,
+                        ) { inspectingPolicy = policy }
+                    }
+                }
+            }
+        }
+
+        if (pendingSchedules.isNotEmpty()) {
+            item("scheduled_calls") {
+                PilotHeading("Scheduled AI Calls (${pendingSchedules.size})")
+                PilotGroup {
+                    pendingSchedules.forEachIndexed { idx, call ->
+                        ScheduledCallStatusRow(
+                            call = call,
+                            showDivider = idx < pendingSchedules.lastIndex,
+                            onCancel = {
+                                ScheduledAiCallScheduler.cancel(context, call.id)
+                                AiVaultStore.deleteScheduledCall(context, call.id)
+                            },
                         )
                     }
                 }
-                if (callerGroups.isEmpty()) {
+            }
+        }
+
+        item("recent_ai_calls") {
+            PilotHeading("Recent AI Calls (${recentAiCalls.size})")
+            PilotGroup {
+                if (recentAiCalls.isEmpty()) {
                     Text(
-                        text = "No caller groups configured yet. Open Contacts to organize Family, College, Faculties & Friends, or tap Import.",
-                        style = RelayTextTokens.bodySm,
+                        text = "AI-handled call summaries and transcripts will appear here.",
+                        style = RelayTextTokens.bodyMd,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
                     )
                 } else {
-                    callerGroups.forEach { grp ->
-                        val ringTag = if (grp.modePolicies.values.any { it == com.callpilot.phone.ai.GroupCallAction.RING_DIRECTLY }) " • Ring" else ""
-                        val toneTag = grp.tonePresetId?.let { " • ${AiVaultStore.tonePresetFor(it).label}" }.orEmpty()
-                        val voiceTag = grp.voiceName?.let { " • ${AiSettingsStore.voiceDisplayLabel(it)}" }.orEmpty()
-                        Surface(
-                            onClick = {
-                                showGroupsQuickSheet = false
-                                onOpenContactsTab()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = RelayTheme.colors.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                val grpSummary =
-                                    "${grp.name} (${grp.memberNames.size}) • " +
-                                        "${grp.defaultLanguage.label}$toneTag$voiceTag$ringTag"
-                                Text(
-                                    text = grpSummary,
-                                    style = RelayTextTokens.labelMd,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                if (grp.tonePrompt.isNotBlank()) {
-                                    Text(
-                                        text = grp.tonePrompt,
-                                        style = RelayTextTokens.bodySm,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                    recentAiCalls.forEachIndexed { idx, rec ->
+                        val flag = when {
+                            rec.needsAttention && !rec.attentionDismissed -> "Attention"
+                            rec.callbackRequested -> "Callback"
+                            else -> "${rec.durationSec}s"
                         }
+                        PilotRow(
+                            title = rec.callerName.ifBlank { rec.phoneNumber },
+                            icon = Icons.Outlined.PhoneInTalk,
+                            value = flag,
+                            detail = rec.shortSummary.ifBlank { rec.modeLabel },
+                            divider = idx < recentAiCalls.lastIndex,
+                        ) { inspectingCallRecord = rec }
                     }
-                }
-                Button(
-                    onClick = {
-                        showGroupsQuickSheet = false
-                        onOpenContactsTab()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Open Contacts & Groups", style = RelayTextTokens.labelLg)
                 }
             }
         }
     }
 
-    if (showAskAiSheet || showScheduleCallSheet) {
-        val closeRequest = { showAskAiSheet = false; showScheduleCallSheet = false }
+    if (showMcpLinkSheet) {
         RelayModalBottomSheet(
-            onDismissRequest = closeRequest,
+            onDismissRequest = { showMcpLinkSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
-            AskAiToCallSheetContent(
-                recipientName = "Select or type number",
-                startScheduled = showScheduleCallSheet,
-                recipientNumber = "",
-                recipientPhoto = null,
-                allowEditingNumber = true,
-                contacts = uiState.contacts,
-                onPlaceAiCall = { targetNumber, name, objective ->
-                    closeRequest()
-                    onPlaceAiCall(targetNumber, name, objective)
-                },
-                onDismiss = closeRequest,
-            )
+            McpCloudLinkSheetContent(onDismiss = { showMcpLinkSheet = false })
         }
     }
 
-    if (showTestBenchSheet) {
+    if (showBridgeKeySheet) {
         RelayModalBottomSheet(
-            onDismissRequest = { showTestBenchSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AiMicWavTestBenchSheetContent(
-                aiState = aiState,
-                indicState = indicState,
-                onToggleGroqRescue = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
-                onToggleIndicHindi = { enabled -> AiCallSessionManager.setIndicHindiEnabled(context, enabled) },
-                onStartMicTest = onStartMicTest,
-                onPickWavFile = onPickWavForTest,
-                onStopTest = { AiCallSessionManager.stopTestBench(context) },
-                onOpenSetup = {
-                    showTestBenchSheet = false
-                    showAiSetupSheet = true
-                },
-                onDismiss = { showTestBenchSheet = false },
-            )
-        }
-    }
-
-    if (showAiSetupSheet) {
-        val aiSetupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showAiSetupSheet = false },
-            sheetState = aiSetupSheetState,
+            onDismissRequest = { showBridgeKeySheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AiSetupAndPersonaSheetContent(
                 settings = aiSettings,
                 aiState = aiState,
                 indicState = indicState,
-                onToggleGroqRescue = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
-                onToggleIndicHindi = { enabled -> AiCallSessionManager.setIndicHindiEnabled(context, enabled) },
+                onToggleGroqRescue = { AiCallSessionManager.setGroqRescueEnabled(context, it) },
+                onToggleIndicHindi = { AiCallSessionManager.setIndicHindiEnabled(context, it) },
                 onDownloadIndic = { IndicConformerManager.startDownload(context) },
                 onCancelIndicDownload = { IndicConformerManager.cancelDownload(context) },
                 onDeleteIndic = { IndicConformerManager.deleteModel(context) },
-                onSaveKeys = { gemKey, groqKey -> AiSettingsStore.updateApiKeys(context, gemKey, groqKey) },
-                onSavePersona = { name, owner, voice, inst ->
-                    AiSettingsStore.updatePersona(context, name, owner, voice, inst)
-                    AiVaultStore.updateActivePersonaVoice(context, voice)
-                },
-                onDismiss = { showAiSetupSheet = false },
+                onSaveKeys = { gemini, groq -> AiSettingsStore.updateApiKeys(context, gemini, groq) },
+                onSavePersona = { a, o, v, i -> AiSettingsStore.updatePersona(context, a, o, v, i) },
+                onDismiss = { showBridgeKeySheet = false },
+                initialFocusPersona = false,
             )
         }
-    }
-
-    if (showAddMemorySheet) {
-        RelayModalBottomSheet(
-            onDismissRequest = { showAddMemorySheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AddMemoryRuleSheetContent(
-                initialScope = memoryScope,
-                contacts = uiState.contacts,
-                onSave = { instruction, scopeArg, contactName, contactNumber, timeWindow, expiresAtMs ->
-                    AiVaultStore.addMemory(
-                        context = context,
-                        instruction = instruction,
-                        scope = scopeArg,
-                        targetContactName = contactName,
-                        targetPhoneNumber = contactNumber,
-                        timeWindow = timeWindow,
-                        expiresAtMs = expiresAtMs,
-                    )
-                    AiVaultStore.appendChatMessage(
-                        context = context,
-                        isUser = false,
-                        text = "Noted, Sir. I have saved that caller rule to my encrypted memory.",
-                        actionBadges = listOf("Saved memory • ${contactName ?: scopeArg.label} (${timeWindow.shortLabel})"),
-                    )
-                    showAddMemorySheet = false
-                },
-                onDismiss = { showAddMemorySheet = false },
-            )
-        }
-    }
-
-    if (showFullJarvisChat) {
-        val chatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showFullJarvisChat = false },
-            sheetState = chatSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            JarvisFullChatSheetContent(
-                assistantName = aiSettings.assistantName,
-                ownerName = aiSettings.ownerName,
-                activeMode = uiState.assistantMode,
-                messages = chatMessages,
-                onCallForMe = { showFullJarvisChat = false; showAskAiSheet = true },
-                onOpenMemory = { showFullJarvisChat = false; showMemorySheet = true },
-                inputText = commandInput,
-                isBusy = isCommandBusy,
-                isListening = isListeningForCommand,
-                voiceNotice = voiceNotice,
-                onInputChange = { commandInput = it },
-                onSend = { text -> submitJarvisCommand(text) },
-                onMicClick = { toggleMicCapture() },
-                onClearChat = { AiVaultStore.clearChatMessages(context) },
-                onDismiss = { showFullJarvisChat = false },
-                addressOwnerAs = activePersona.addressOwnerAs,
-                personas = personas,
-                activePersonaId = activePersonaId,
-                callerGroups = callerGroups,
-                pendingSchedulesCount = pendingSchedulesCount,
-                attentionCount = attentionCount,
-                memoriesCount = memories.size,
-                voiceRepliesEnabled = voiceRepliesEnabled,
-                onToggleVoiceReplies = {
-                    voiceRepliesEnabled = !voiceRepliesEnabled
-                    if (!voiceRepliesEnabled) {
-                        com.callpilot.phone.ai.GeminiTtsPreviewClient.stop()
-                    }
-                },
-                onSwitchPersona = { pid -> AiVaultStore.switchActivePersona(context, pid) },
-                onQuickAction = { qa -> handleJarvisQuickAction(qa) },
-                onAssignSelectedContacts = { gName, picks -> handleAssignSelectedContacts(gName, picks) },
-                trainingRulesCount = trainingRules.size,
-                aliasesCount = contactAliases.size,
-                onOpenTraining = { showTrainingStudioSheet = true },
-                onFeedbackVote = { msgId, vote ->
-                    AiVaultStore.setChatMessageFeedback(context, msgId, vote)
-                },
-                onTeachMessage = { msg -> teachingFeedbackMessage = msg },
-                onCopyMessage = { text -> copyJarvisText(text) },
-            )
-        }
-    }
-
-    if (showTrainingStudioSheet) {
-        val trainingSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showTrainingStudioSheet = false },
-            sheetState = trainingSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            com.callpilot.phone.ui.ai.JarvisTrainingStudioSheetContent(
-                rules = trainingRules,
-                aliases = contactAliases,
-                contacts = uiState.contacts,
-                onAddRule = { cat, instr, live ->
-                    AiVaultStore.addTrainingRule(
-                        context = context,
-                        category = cat,
-                        instruction = instr,
-                        appliesToLiveCalls = live,
-                    )
-                },
-                onToggleRule = { id, enabled -> AiVaultStore.toggleTrainingRule(context, id, enabled) },
-                onToggleRuleLiveCalls = { id, live -> AiVaultStore.toggleTrainingRuleLiveCalls(context, id, live) },
-                onDeleteRule = { id -> AiVaultStore.deleteTrainingRule(context, id) },
-                onUpsertAlias = { alias, cName, num ->
-                    AiVaultStore.upsertContactAlias(
-                        context = context,
-                        alias = alias,
-                        contactName = cName,
-                        phoneNumber = num,
-                    )
-                },
-                onDeleteAlias = { id -> AiVaultStore.deleteContactAlias(context, id) },
-                onTestPrompt = { promptText -> submitJarvisCommand(promptText) },
-                onDismiss = { showTrainingStudioSheet = false },
-            )
-        }
-    }
-
-    if (showModeScheduleSheet) {
-        val modeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        RelayModalBottomSheet(
-            onDismissRequest = { showModeScheduleSheet = false },
-            sheetState = modeSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            ModeScheduleSheetContent(
-                initialMode = modeScheduleSeed,
-                startWithSchedule = scheduleLater,
-                activeRevertTo = modeSchedState.activeRevertTo,
-                scheduledModes = (uiState.scheduledModes + modeSchedState.scheduledModes).distinctBy { it.id },
-                onActivateNow = { m, mins, revertTo ->
-                    val currentSetter = onSelectModeWithTimer
-                    if (currentSetter != null) {
-                        currentSetter(m, mins, revertTo)
-                    } else {
-                        com.callpilot.phone.ai.ModeScheduleManager.activateMode(
-                            context = context,
-                            mode = m,
-                            durationMinutes = mins,
-                            revertTo = revertTo,
-                        )
-                        onSelectMode(m)
-                    }
-                },
-                onScheduleLater = { m, startsAtMs, mins, revertTo ->
-                    val schedSetter = onScheduleFutureMode
-                    if (schedSetter != null) {
-                        schedSetter(m, startsAtMs, mins, revertTo)
-                    } else {
-                        com.callpilot.phone.ai.ModeScheduleManager.scheduleFutureMode(
-                            context = context,
-                            mode = m,
-                            startsAtMs = startsAtMs,
-                            durationMinutes = mins,
-                            revertTo = revertTo,
-                        )
-                    }
-                },
-                onCancelScheduled = { schedId ->
-                    onCancelScheduledMode?.invoke(schedId)
-                        ?: com.callpilot.phone.ai.ModeScheduleManager.cancelScheduledMode(context, schedId)
-                },
-                onDismiss = { showModeScheduleSheet = false },
-            )
-        }
-    }
-
-    teachingFeedbackMessage?.let { targetMsg ->
-        com.callpilot.phone.ui.ai.JarvisTeachFeedbackDialog(
-            message = targetMsg,
-            onDismiss = { teachingFeedbackMessage = null },
-            onSaveCorrection = { correction, applyLive ->
-                val created = AiVaultStore.setChatMessageFeedback(
-                    context = context,
-                    messageId = targetMsg.id,
-                    vote = com.callpilot.phone.ai.FeedbackVote.DOWN,
-                    correctionNote = correction,
-                )
-                if (applyLive && created != null) {
-                    AiVaultStore.toggleTrainingRuleLiveCalls(context, created.id, true)
-                }
-                teachingFeedbackMessage = null
-                android.widget.Toast.makeText(context, "Saved training correction", android.widget.Toast.LENGTH_SHORT).show()
-            },
-        )
     }
 
     if (showSetupWizardSheet) {
-        val wizardSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         RelayModalBottomSheet(
-            onDismissRequest = {
-                AiVaultStore.markSetupWizardCompleted(context, true)
-                showSetupWizardSheet = false
-            },
-            sheetState = wizardSheetState,
+            onDismissRequest = { showSetupWizardSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             PhonexaSetupWizardSheetContent(
@@ -1325,517 +536,137 @@ fun AssistantScreen(
                 onOpenExactAlarmSettings = { ScheduledAiCallScheduler.openExactAlarmSettings(context) },
                 onOpenAdbSetup = {
                     showSetupWizardSheet = false
-                    showAiSetupSheet = true
+                    showBridgeKeySheet = true
                 },
-                onFinish = { showSetupWizardSheet = false },
-                onFinishAndOpenChat = {
-                    showSetupWizardSheet = false
-                    showFullJarvisChat = true
-                },
+                onFinishAndOpenChat = { showSetupWizardSheet = false },
                 onSkip = { showSetupWizardSheet = false },
             )
         }
     }
 
-    reviewingSchedule?.let { sched ->
-        val exactAllowed = remember(sched.id) {
-            ScheduledAiCallScheduler.canScheduleExactAlarms(context)
-        }
+    inspectingPolicy?.let { pol ->
         RelayModalBottomSheet(
-            onDismissRequest = { reviewingSchedule = null },
+            onDismissRequest = { inspectingPolicy = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
-            ScheduledCallReviewSheetContent(
-                scheduled = sched,
-                exactAlarmsAllowed = exactAllowed,
-                onOpenExactAlarmSettings = { ScheduledAiCallScheduler.openExactAlarmSettings(context) },
-                onTriggerNow = {
-                    reviewingSchedule = null
-                    onTriggerScheduledCallNow(sched.id)
+            ReadOnlyPolicyDetailSheet(
+                policy = pol,
+                globalNeverShare = identity.globalNeverShare,
+                onDismiss = { inspectingPolicy = null },
+            )
+        }
+    }
+
+    inspectingCallRecord?.let { rec ->
+        RelayModalBottomSheet(
+            onDismissRequest = { inspectingCallRecord = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            AiCallDetailSheetContent(
+                record = rec,
+                onCallBack = { onPlaceDirectCall(rec.phoneNumber, rec.callerName) },
+                onAskAiCall = {
+                    inspectingCallRecord = null
+                    onPlaceAiCall(rec.phoneNumber, rec.callerName, "Follow up on previous call")
                 },
-                onCancelSchedule = {
-                    ScheduledAiCallScheduler.cancel(context, sched.id)
-                    AiVaultStore.deleteScheduledCall(context, sched.id)
-                    reviewingSchedule = null
+                onDismissAttention = {
+                    AiVaultStore.dismissCallAttention(context, rec.id)
+                    inspectingCallRecord = null
                 },
-                onDismiss = { reviewingSchedule = null },
+                onDelete = {
+                    AiVaultStore.deleteCallRecord(context, rec.id)
+                    inspectingCallRecord = null
+                },
+                onDismiss = { inspectingCallRecord = null },
             )
         }
     }
 }
 
-private data class ScheduleEntry(
-    val time: Long,
-    val title: String,
-    val icon: ImageVector,
-    val detail: String,
-    val open: () -> Unit,
-)
-
 @Composable
-fun AskAiToCallSheetContent(
-    recipientName: String,
-    recipientNumber: String,
-    recipientPhoto: String?,
-    allowEditingNumber: Boolean = false,
-    initialPrompt: String? = null,
-    startScheduled: Boolean = false,
-    contacts: List<Contact> = emptyList(),
-    onPlaceAiCall: (targetNumber: String, recipientName: String?, objective: String) -> Unit = { _, _, _ -> },
-    onDismiss: () -> Unit,
+private fun ScheduledCallStatusRow(
+    call: ScheduledAiCall,
+    showDivider: Boolean,
+    onCancel: () -> Unit,
 ) {
-    var targetNumberInput by remember(recipientNumber) { mutableStateOf(recipientNumber) }
-    var selectedContactName by remember(recipientName) {
-        mutableStateOf(recipientName.takeUnless { it.startsWith("Select") || it.startsWith("Any contact") }.orEmpty())
-    }
-    var selectedContactNumber by remember(recipientNumber, recipientName) {
-        val validInitial = recipientName.isNotBlank() &&
-            !recipientName.startsWith("Select") &&
-            !recipientName.startsWith("Any contact")
-        mutableStateOf(if (validInitial) recipientNumber else "")
-    }
-    var selectedContactPhoto by remember(recipientPhoto) { mutableStateOf(recipientPhoto) }
-    var promptText by remember(recipientNumber, initialPrompt) {
-        mutableStateOf(initialPrompt.orEmpty())
-    }
-    var isFocused by remember { mutableStateOf(false) }
-
-    val matchingContacts = remember(targetNumberInput, contacts, allowEditingNumber) {
-        val q = targetNumberInput.trim().lowercase()
-        if (!allowEditingNumber || contacts.isEmpty()) {
-            emptyList()
-        } else if (q.isEmpty()) {
-            contacts.sortedByDescending { it.starred }
-                .mapNotNull { contact ->
-                    val primaryNum = contact.phoneNumbers.firstOrNull()?.normalizedNumber
-                        ?: contact.phoneNumbers.firstOrNull()?.value
-                        ?: return@mapNotNull null
-                    Triple(contact, contact.name.ifBlank { primaryNum }, primaryNum)
-                }.take(3)
-        } else {
-            val qDigits = q.filter { it.isDigit() }
-            contacts.mapNotNull { contact ->
-                val primaryNum = contact.phoneNumbers.firstOrNull()?.normalizedNumber
-                    ?: contact.phoneNumbers.firstOrNull()?.value
-                    ?: return@mapNotNull null
-                val name = contact.name.ifBlank { primaryNum }
-                val numDigits = primaryNum.filter { it.isDigit() }
-                val matchesName = name.lowercase().contains(q)
-                val matchesNum = qDigits.length >= 2 && numDigits.contains(qDigits)
-                if ((matchesName || matchesNum) && primaryNum != targetNumberInput.trim()) {
-                    Triple(contact, name, primaryNum)
-                } else {
-                    null
-                }
-            }.take(4)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Outlined.Event, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = call.recipientName.ifBlank { call.phoneNumber },
+                style = RelayTextTokens.titleMd,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${ScheduledAiCallScheduler.formatScheduleTimeIst(call.scheduledAtMs)} · ${call.objective}",
+                style = RelayTextTokens.bodySm,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onClick = onCancel) {
+            Text("Cancel", color = MaterialTheme.colorScheme.error)
         }
     }
+    if (showDivider) {
+        androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 52.dp))
+    }
+}
 
-    val cleanTarget = targetNumberInput.trim()
-    val hasDialableNumber = cleanTarget.count(Char::isDigit) >= 3 &&
-        cleanTarget.all { it.isDigit() || it in "+ -()." }
-    val context = LocalContext.current
-    var review by remember { mutableStateOf(false) }
-    var scheduledTime by remember(startScheduled) {
-        mutableStateOf<Long?>(if (startScheduled) (System.currentTimeMillis() / 60_000L + 15) * 60_000L else null)
-    }
-    val formatTime: (Long) -> String = { time ->
-        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
-            .format(java.util.Date(time))
-    }
-    val chooseTime: () -> Unit = {
-        val date = java.util.Calendar.getInstance()
-        date.timeInMillis = scheduledTime ?: (System.currentTimeMillis() + 30 * 60_000L)
-        val picker = android.app.DatePickerDialog(context, { _, y, m, d ->
-            android.app.TimePickerDialog(context, { _, hour, minute ->
-                date.set(y, m, d, hour, minute, 0)
-                date.set(java.util.Calendar.MILLISECOND, 0)
-                if (date.timeInMillis > System.currentTimeMillis()) {
-                    scheduledTime = date.timeInMillis
-                } else {
-                    android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }, date.get(java.util.Calendar.HOUR_OF_DAY), date.get(java.util.Calendar.MINUTE),
-                android.text.format.DateFormat.is24HourFormat(context)).show()
-        }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH))
-        picker.datePicker.minDate = System.currentTimeMillis()
-        picker.show()
-    }
-
-    if (review) {
-        val at = scheduledTime
-        val scheduleAllowed = at == null || ScheduledAiCallScheduler.canScheduleExactAlarms(context)
-        AlertDialog(
-            onDismissRequest = { review = false },
-            title = { Text(if (at == null) "Review call" else "Review scheduled call") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (selectedContactName.isNotBlank() && selectedContactName != cleanTarget) {
-                        Text(selectedContactName, style = RelayTextTokens.titleLg)
-                    }
-                    Text(cleanTarget, style = RelayTextTokens.monoMd)
-                    Text(if (at == null) "Now" else formatTime(at), style = RelayTextTokens.titleMd)
-                    Text(promptText.trim())
-                    if (!scheduleAllowed) TextButton(onClick = { ScheduledAiCallScheduler.openExactAlarmSettings(context) }) {
-                        Text("Allow exact alarms for on-time calls")
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    review = false
-                    if (at == null) {
-                        onPlaceAiCall(cleanTarget, selectedContactName.takeIf { it.isNotBlank() }, promptText.trim())
-                    } else if (at <= System.currentTimeMillis()) {
-                        android.widget.Toast.makeText(context, "Choose a future time", android.widget.Toast.LENGTH_SHORT).show()
-                    } else {
-                        val entry = AiVaultStore.addScheduledCall(context, selectedContactName.ifBlank { cleanTarget },
-                            cleanTarget, promptText.trim(), at,
-                            com.callpilot.phone.ai.ModeScheduleManager.resolveAndSyncCurrentMode(context)
-                                .takeUnless { it == AssistantMode.OFF } ?: AssistantMode.BUSY)
-                        ScheduledAiCallScheduler.schedule(context, entry)
-                        AiVaultStore.appendChatMessage(context = context, isUser = false,
-                            text = "Scheduled a call to ${entry.recipientName} for ${formatTime(at)}.",
-                            actionBadges = listOf("Scheduled"))
-                        android.widget.Toast.makeText(context, "Scheduled for ${formatTime(at)}", android.widget.Toast.LENGTH_LONG).show()
-                        onDismiss()
-                    }
-                }) { Text(if (at == null) "Place call" else "Schedule call") }
-            },
-            dismissButton = { TextButton(onClick = { review = false }) { Text("Edit") } },
-        )
-    }
-
+@Composable
+private fun ReadOnlyPolicyDetailSheet(
+    policy: CallPolicy,
+    globalNeverShare: List<String>,
+    onDismiss: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .imePadding()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin)
-                .padding(top = 4.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = RelayTheme.colors.surfaceContainerLow,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Text(
-                text = "Call for me",
-                style = RelayTextTokens.headlineMd,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
+        Text(policy.name, style = RelayTextTokens.headlineMd)
+        Text(
+            text = "Managed via MCP · ${policy.kind.name} · Priority ${policy.priority}",
+            style = RelayTextTokens.bodySm,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "Routing: ${policy.routing.action.name} · Delay ${policy.routing.answerDelaySec}s · Max ${policy.routing.maxCallDurationSec}s · Handoff ${policy.handoff.mode.name}",
+            style = RelayTextTokens.bodyMd,
+        )
+        if (policy.dialogue.openingLine.isNotBlank()) {
+            Text("Opening: \"${policy.dialogue.openingLine}\"", style = RelayTextTokens.bodyMd)
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = RelayDimens.pageMargin, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            // Recipient Card (with live contact search when opened from Assistant tab)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = RelayTheme.colors.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val headerLabel = selectedContactName.ifBlank {
-                        if (allowEditingNumber) "Pick contact or enter number" else recipientName
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        RelayAvatar(photoUri = selectedContactPhoto, name = headerLabel, size = 48.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(headerLabel, style = RelayTextTokens.titleLg, color = MaterialTheme.colorScheme.onSurface)
-                            if (allowEditingNumber) {
-                                Box(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                                    if (targetNumberInput.isEmpty()) {
-                                        Text(
-                                            text = "Search contact name or type number (+91...)",
-                                            style = RelayTextTokens.monoSm,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = targetNumberInput,
-                                        onValueChange = { updated ->
-                                            targetNumberInput = updated
-                                            if (selectedContactName.isNotEmpty() && updated.trim() != selectedContactNumber.trim()) {
-                                                selectedContactName = ""
-                                                selectedContactPhoto = null
-                                                selectedContactNumber = ""
-                                            }
-                                        },
-                                        singleLine = true,
-                                        textStyle = RelayTextTokens.monoMd.copy(color = MaterialTheme.colorScheme.onSurface),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("ask_ai_number_input"),
-                                    )
-                                }
-                            } else {
-                                Text(recipientNumber, style = RelayTextTokens.monoSm, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-
-                    if (matchingContacts.isNotEmpty()) {
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        if (targetNumberInput.isBlank()) {
-                            Text(
-                                text = "Quick pick from contacts",
-                                style = RelayTextTokens.labelSm,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            matchingContacts.forEach { (contact, name, primaryNum) ->
-                                Surface(
-                                    onClick = {
-                                        targetNumberInput = primaryNum
-                                        selectedContactName = name
-                                        selectedContactNumber = primaryNum
-                                        selectedContactPhoto = contact.photoUri.takeIf { it.isNotBlank() }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = RelayTheme.colors.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        RelayAvatar(
-                                            photoUri = contact.photoUri.takeIf { it.isNotBlank() },
-                                            name = name,
-                                            size = 32.dp,
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = name,
-                                                style = RelayTextTokens.labelLg,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = primaryNum,
-                                                style = RelayTextTokens.monoSm,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (allowEditingNumber && targetNumberInput.isNotBlank() && !hasDialableNumber) {
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        Text(
-                            text = "No saved contact matched — enter a phone number (3+ digits)",
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            // Context Input Box
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "What should Jarvis do?",
-                    style = RelayTextTokens.titleMd,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = RelayTheme.colors.surfaceContainerLowest,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 96.dp)
-                            .padding(14.dp),
-                    ) {
-                        if (promptText.isEmpty()) {
-                            Text(
-                                text = "Describe what to say, ask, or confirm...",
-                                style = RelayTextTokens.bodyLg,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        BasicTextField(
-                            value = promptText,
-                            onValueChange = { promptText = it },
-                            textStyle = RelayTextTokens.bodyLg.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isFocused = it.isFocused },
-                        )
-                    }
-                }
-
-                Text(
-                    text = "You can guide Jarvis privately or take over at any time.",
-                    style = RelayTextTokens.bodySm,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            // Quick Context Suggestions
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Quick suggestions",
-                    style = RelayTextTokens.labelMd,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SuggestionChip("Reschedule", Icons.Outlined.Event) {
-                        promptText = "Politely reschedule my appointment to tomorrow afternoon."
-                    }
-                    SuggestionChip("Wait on hold", Icons.Outlined.HourglassTop) {
-                        promptText = "Wait on hold if needed and ask for a direct callback time."
-                    }
-                    SuggestionChip("Check status", Icons.AutoMirrored.Outlined.FactCheck) {
-                        promptText = "Check if my order or paperwork is ready for pickup."
-                    }
-                }
+        if (policy.dialogue.approvedFacts.isNotEmpty()) {
+            Text("Approved Facts", style = RelayTextTokens.titleMd)
+            policy.dialogue.approvedFacts.forEach { (k, v) ->
+                Text("• $k: $v", style = RelayTextTokens.bodySm)
             }
         }
-
-        // Footer Bar
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-        Surface(
-            color = RelayTheme.colors.surfaceContainerLowest,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = RelayDimens.pageMargin, vertical = 12.dp),
-            ) {
-                val canPlace = hasDialableNumber && promptText.isNotBlank()
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterChip(selected = scheduledTime == null, onClick = { scheduledTime = null },
-                            label = { Text("Now") }, modifier = Modifier.weight(1f))
-                        FilterChip(selected = scheduledTime != null, onClick = chooseTime,
-                            label = { Text("Schedule") }, modifier = Modifier.weight(1f))
-                    }
-                    scheduledTime?.let { time ->
-                        TextButton(onClick = chooseTime) { Text("${formatTime(time)} · Change", style = RelayTextTokens.titleMd) }
-                    }
-                    if (!canPlace) {
-                        Text(
-                            text = if (!hasDialableNumber) {
-                                "Choose a contact or enter at least 3 digits above"
-                            } else {
-                                "Tell Jarvis what to handle on this call above"
-                            },
-                            style = RelayTextTokens.labelSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            if (canPlace) {
-                                review = true
-                            }
-                        },
-                        enabled = canPlace,
-                        shape = CircleShape,
-                        color = if (canPlace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (canPlace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.size(8.dp))
-                            Text(
-                                text = if (!hasDialableNumber) "Pick contact or enter number" else "Review call",
-                                style = RelayTextTokens.labelLg,
-                                color = if (canPlace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+        val allForbidden = (globalNeverShare + policy.dialogue.forbiddenTopics).distinct()
+        if (allForbidden.isNotEmpty()) {
+            Text("Hard Never Share", style = RelayTextTokens.titleMd)
+            Text(allForbidden.joinToString(", "), style = RelayTextTokens.bodySm)
+        }
+        if (policy.dialogue.branches.isNotEmpty()) {
+            Text("Branches (${policy.dialogue.branches.size})", style = RelayTextTokens.titleMd)
+            policy.dialogue.branches.forEach { b ->
+                Text("• [${b.ifTopics.joinToString("/")}] → ${b.sayDirective}", style = RelayTextTokens.bodySm)
             }
         }
-    }
-}
-
-@Composable
-private fun SuggestionChip(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = RelayTheme.colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.defaultMinSize(minHeight = 32.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(label, style = RelayTextTokens.labelMd, color = MaterialTheme.colorScheme.primary)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     }
 }

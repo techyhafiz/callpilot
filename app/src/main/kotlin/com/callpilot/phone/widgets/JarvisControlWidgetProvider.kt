@@ -13,6 +13,8 @@ import com.callpilot.phone.activities.MainActivity
 import com.callpilot.phone.ai.AiCallSessionManager
 import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.ModeScheduleManager
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluator
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.ui.components.RelayTab
 import com.callpilot.phone.ui.main.AssistantMode
@@ -32,7 +34,13 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
         if (intent.action == ACTION_SET_MODE) {
             val modeName = intent.getStringExtra(EXTRA_MODE).orEmpty()
             val targetMode = runCatching { AssistantMode.valueOf(modeName) }.getOrNull() ?: return
-            ModeScheduleManager.activateMode(context.applicationContext, targetMode)
+            val appCtx = context.applicationContext
+            if (targetMode == AssistantMode.OFF) {
+                CallPolicyStore.setGlobalAiPaused(appCtx, true)
+            } else {
+                CallPolicyStore.setOfflineBusyFallback(appCtx, true)
+            }
+            ModeScheduleManager.activateMode(appCtx, targetMode)
         }
     }
 
@@ -56,19 +64,31 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray,
         ) {
-            AiVaultStore.ensureLoaded(context)
-            val activePersona = AiVaultStore.getActivePersona(context).name.ifBlank { "Jarvis" }
-            val currentMode = ModeScheduleManager.resolveAndSyncCurrentMode(context, scheduleAlarms = false)
-            val modeState = ModeScheduleManager.state.value
-            val customModeName = AiVaultStore.getActiveCustomMode(context)?.name
+            val policyState = CallPolicyStore.ensureLoaded(context)
+            val nowMs = System.currentTimeMillis()
+            val activePolicy = policyState.policies.firstOrNull { PolicyEvaluator.isPolicyActiveNow(it, nowMs) }
+            val activePersona = policyState.voiceIdentity.assistantName.ifBlank { "Jarvis" }
+            val currentMode = when {
+                policyState.globalAiPaused -> AssistantMode.OFF
+                policyState.offlineBusyFallbackActive || activePolicy != null -> AssistantMode.BUSY
+                else -> AssistantMode.OFF
+            }
+            val customLabel = when {
+                policyState.globalAiPaused -> "Paused"
+                policyState.offlineBusyFallbackActive -> "Offline Busy"
+                activePolicy != null -> activePolicy.name
+                !policyState.initialized -> "Not linked"
+                else -> null
+            }
+            val expiresAtMs = activePolicy?.matcher?.expiresAtMs ?: 0L
 
             for (widgetId in appWidgetIds) {
                 val views = buildRemoteViews(
                     context = context,
                     activePersona = activePersona,
                     currentMode = currentMode,
-                    expiresAtMs = modeState.activeExpiresAtMs,
-                    customModeName = customModeName,
+                    expiresAtMs = expiresAtMs,
+                    customModeName = customLabel,
                 )
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
@@ -131,8 +151,8 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            val askIntent = Intent(context, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_OPEN_JARVIS_CHAT, true)
+            val openStatusIntent = Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_TAB, RelayTab.ASSISTANT.name)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             views.setOnClickPendingIntent(
@@ -140,21 +160,16 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
                 PendingIntent.getActivity(
                     context,
                     1002,
-                    askIntent,
+                    openStatusIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
-
-            val selfCallIntent = Intent(context, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_START_SELF_CALL, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
             views.setOnClickPendingIntent(
                 R.id.widget_btn_self_call,
                 PendingIntent.getActivity(
                     context,
                     1003,
-                    selfCallIntent,
+                    openStatusIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )

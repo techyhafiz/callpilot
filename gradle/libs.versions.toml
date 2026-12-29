@@ -15,6 +15,8 @@ eventbus = "3.3.1"
 commons = "6.1.6"
 #Gradle
 gradlePlugins-agp = "9.3.1"
+googleServices = "4.6.0"
+firebaseBom = "35.3.0"
 #EzVCard
 ezvcard = "0.12.2"
 #Other
@@ -51,7 +53,11 @@ indicator-fast-scroll = { module = "org.fossify:IndicatorFastScroll", version.re
 #Shizuku
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
+#Firebase Cloud Messaging (BoM verified for AGP 9.x)
+firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 [plugins]
 android = { id = "com.android.application", version.ref = "gradlePlugins-agp" }
+googleServices = { id = "com.google.gms.google-services", version.ref = "googleServices" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }

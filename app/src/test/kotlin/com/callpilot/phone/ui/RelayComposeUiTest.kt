@@ -287,25 +287,25 @@ class RelayComposeUiTest {
 
     @Test
     fun assistantScreenChangesModeFromTheVisibleCurrentSelection() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+        com.callpilot.phone.ai.mcp.McpCloudConfigStore.resetForTests(app)
         val modes = mutableListOf<AssistantMode>()
-        var current by mutableStateOf(AssistantMode.BUSY)
         composeRule.setContent {
             RelayTheme {
                 AssistantScreen(
-                    uiState = DialerMainUiState(assistantMode = current),
+                    uiState = DialerMainUiState(assistantMode = AssistantMode.OFF),
                     onOpenSettings = {},
-                    onSelectMode = { current = it; modes.add(it) },
+                    onSelectMode = { modes.add(it) },
                 )
             }
         }
-        listOf("Driving", "Exam").forEach { label ->
-            composeRule.onNodeWithText("Answering mode").performClick()
-            composeRule.onNodeWithText(label).performScrollTo().performClick()
-            composeRule.onNodeWithText("How long should $label stay on?").assertIsDisplayed()
-            composeRule.onNodeWithContentDescription("Close").performClick()
-            composeRule.waitForIdle()
-        }
-        assertEquals(listOf(AssistantMode.DRIVING, AssistantMode.EXAM), modes)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Not Initialized Yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline Busy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Busy: ON").assertIsDisplayed()
+        assertEquals(listOf(AssistantMode.BUSY), modes)
     }
 
     @Test
@@ -506,26 +506,28 @@ class RelayComposeUiTest {
 
     @Test
     fun assistantScreenRendersAndTriggersSelfCallTile() {
-        var selfCallClicked = 0
-        composeRule.mainClock.autoAdvance = false
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+        com.callpilot.phone.ai.mcp.McpCloudConfigStore.resetForTests(app)
         composeRule.setContent {
             RelayTheme {
                 AssistantScreen(
-                    uiState = DialerMainUiState(assistantMode = AssistantMode.BUSY),
+                    uiState = DialerMainUiState(assistantMode = AssistantMode.OFF),
                     onOpenSettings = {},
                     onOpenKeypad = {},
                     onSelectMode = {},
                     onToggleBlockUnknown = {},
                     onToggleBlockHidden = {},
-                    onStartSelfCall = { selfCallClicked++ },
+                    onStartSelfCall = {},
                 )
             }
         }
-        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Talk to Jarvis").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        assertEquals(1, selfCallClicked)
+        // In-app Self Call was intentionally removed in favor of MCP status dashboard
+        composeRule.onNodeWithText("Talk to Jarvis").assertDoesNotExist()
+        composeRule.onNodeWithText("Link MCP Worker").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline Busy").assertIsDisplayed()
     }
 
     @Test
@@ -1190,27 +1192,14 @@ class RelayComposeUiTest {
             }
             composeRule.waitForIdle()
 
-            // Inline Chat card removed in favor of Self Call with Chat
+            // Status dashboard omits in-app Chat/Self Call/Memory editors and surfaces MCP health & schedules
             composeRule.onNodeWithContentDescription("Open full Jarvis chat").assertDoesNotExist()
-            composeRule.onNodeWithText("Consider it done, Sir. I will brief Ayush if he rings this evening.").assertDoesNotExist()
-
+            composeRule.onNodeWithText("Talk to Jarvis").assertDoesNotExist()
             composeRule.onAllNodesWithText("Jarvis").onFirst().assertIsDisplayed()
-            composeRule.onNodeWithText("Call for me").assertIsDisplayed()
-            composeRule.onNodeWithText("Answering mode").assertIsDisplayed()
-            composeRule.onNodeWithText("Memory").assertIsDisplayed()
-            composeRule.onNodeWithText("Chat").assertIsDisplayed()
-
-            composeRule.onNodeWithText("Talk to Jarvis").assertIsDisplayed().performClick()
-            composeRule.waitForIdle()
-            assertEquals(1, selfCallClicked)
-
-            composeRule.onNodeWithText("Scheduled calls").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText("Schedule a call").assertIsDisplayed()
-            composeRule.onNodeWithText("Schedule a mode").assertIsDisplayed()
-            composeRule.onNodeWithText("Upcoming (1)").assertIsDisplayed()
+            composeRule.onNodeWithText("MCP Cloud Link").assertIsDisplayed()
+            composeRule.onNodeWithText("Call Audio Bridge").assertIsDisplayed()
+            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Mom"))
             composeRule.onNodeWithText("Mom").assertIsDisplayed()
-            composeRule.onNodeWithText("Ask about dinner", substring = true).assertIsDisplayed()
         } finally {
             AiVaultStore.clearChatMessages(app)
             AiVaultStore.deleteMemory(app, mem.id)
@@ -1221,34 +1210,23 @@ class RelayComposeUiTest {
     @Test
     fun assistantScreenQuickPillsOpenMemoryAndPersonasSheets() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        AiVaultStore.clearAllMemories(app)
-        val mem = AiVaultStore.addMemory(
-            context = app,
-            instruction = "Tell Ayush I am at football.",
-            scope = MemoryScope.CONTACT_SPECIFIC,
-            targetContactName = "Ayush",
-            targetPhoneNumber = "+919876543210",
-            timeWindow = MemoryTimeWindow.EVENING,
-        )
-        try {
-            composeRule.setContent {
-                RelayTheme {
-                    AssistantScreen(
-                        uiState = DialerMainUiState(assistantMode = AssistantMode.BUSY),
-                        onOpenSettings = {},
-                        onSelectMode = {},
-                    )
-                }
+        com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+        com.callpilot.phone.ai.mcp.McpCloudConfigStore.resetForTests(app)
+        composeRule.setContent {
+            RelayTheme {
+                AssistantScreen(
+                    uiState = DialerMainUiState(assistantMode = AssistantMode.OFF),
+                    onOpenSettings = {},
+                    onSelectMode = {},
+                )
             }
-            composeRule.waitForIdle()
-
-            composeRule.onNodeWithText("Memory").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText("Instructions").assertIsDisplayed()
-            composeRule.onNodeWithText("Tell Ayush I am at football.").assertIsDisplayed()
-        } finally {
-            AiVaultStore.deleteMemory(app, mem.id)
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("MCP Cloud Link").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Not Linked").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloudflare MCP Worker", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -1362,20 +1340,21 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        // Settings lands on grouped hub rather than dumping call blocking toggles up front
-        composeRule.onNodeWithText("Jarvis").assertIsDisplayed()
+        // Settings lands on top basic AI toggles + 5 grouped categories (no direct Jarvis persona editors)
+        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed()
+        composeRule.onNodeWithText("Silent AI calls").assertIsDisplayed()
+        composeRule.onNodeWithText("Connection & audio").assertIsDisplayed()
         composeRule.onNodeWithText("Contacts").assertIsDisplayed()
         composeRule.onNodeWithText("Appearance").assertIsDisplayed()
-        composeRule.onNodeWithText("Advanced").assertIsDisplayed()
         composeRule.onNodeWithText("Privacy & blocking").assertIsDisplayed()
         composeRule.onNodeWithText("Calls").assertIsDisplayed()
         composeRule.onNodeWithText("Block all 140 telemarketers").assertDoesNotExist()
 
-        // Tapping Jarvis opens ONLY the Jarvis subpage
-        composeRule.onNodeWithText("Jarvis").performClick()
+        // Tapping Connection & audio opens ONLY MCP/Bridge/key subpage (no Personality/Voice editors)
+        composeRule.onNodeWithText("Connection & audio").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Voice").assertIsDisplayed()
-        composeRule.onNodeWithText("Personality").assertIsDisplayed()
+        composeRule.onNodeWithText("MCP Cloud Link").assertIsDisplayed()
+        composeRule.onNodeWithText("Personality").assertDoesNotExist()
         composeRule.onNodeWithText("Block all 140 telemarketers").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
@@ -1468,30 +1447,19 @@ class RelayComposeUiTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Welcome to CallPilot").assertIsDisplayed()
-            composeRule.onNodeWithText("Set up later").performClick()
-            composeRule.onNodeWithText("Call audio").assertIsDisplayed()
-            composeRule.onNodeWithText("Set up later").performClick()
-            composeRule.onNodeWithText("Personality").assertIsDisplayed()
-            composeRule.onNodeWithText("Continue").performClick()
-            composeRule.onNodeWithText("Create caller groups").assertIsDisplayed()
-            composeRule.onNodeWithText("No groups added yet. You can also create groups anytime in Contacts.")
-                .assertIsDisplayed()
-            // Opt-in to College only — other templates must NOT be auto-created
-            composeRule.onNodeWithText("College").performScrollTo().performClick()
+            composeRule.onNodeWithText("CallPilot Setup (1/3)").assertIsDisplayed()
+            composeRule.onNodeWithText("Basic Phone Access").assertIsDisplayed()
+            composeRule.onNodeWithText("Continue").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Choose contacts").performScrollTo().performClick()
-            composeRule.onNodeWithText("Ada Lovelace").performClick()
-            composeRule.onNodeWithText("Done").performClick()
-            composeRule.onNodeWithText("Start a chat").performClick()
+            composeRule.onNodeWithText("CallPilot Setup (2/3)").assertIsDisplayed()
+            composeRule.onNodeWithText("Live Call Audio & Voice Key").assertIsDisplayed()
+            composeRule.onNodeWithText("Continue").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("CallPilot Setup (3/3)").assertIsDisplayed()
+            composeRule.onNodeWithText("Connect Your AI via MCP").assertIsDisplayed()
+            composeRule.onNodeWithText("Finish Setup").performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 3_000L) { finished == 1 }
             assertTrue(AiVaultStore.setupWizardCompleted.value)
-            assertTrue(AiVaultStore.personas.value.any { it.name == "Friday" })
-            val college = AiVaultStore.callerGroups.value.firstOrNull { it.name == "College" }
-            assertTrue(college != null)
-            assertTrue(college!!.memberNames.contains("Ada Lovelace"))
-            assertTrue(AiVaultStore.callerGroups.value.none { it.name == "Family" })
-            assertTrue(AiVaultStore.callerGroups.value.none { it.name == "Work" })
         } finally {
             AiVaultStore.deleteCallerGroup(app, "College")
             AiVaultStore.deleteCallerGroup(app, "Family")
@@ -1799,54 +1767,48 @@ class RelayComposeUiTest {
 
     @Test
     fun assistantScreenInlineModeTimerBarTriggersPresetTimerAndClear() {
-        val timerCalls = mutableListOf<Triple<AssistantMode, Int?, AssistantMode>>()
-        var clearedCount = 0
-        var uiState by mutableStateOf(
-            DialerMainUiState(
-                assistantMode = AssistantMode.BUSY,
-                activeModeExpiresAtMs = 0L,
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        com.callpilot.phone.ai.policy.CallPolicyStore.initializeAtomic(
+            context = app,
+            voiceIdentity = com.callpilot.phone.ai.policy.VoiceIdentity(ownerName = "Hafiz"),
+            groups = emptyList(),
+            policies = listOf(
+                com.callpilot.phone.ai.policy.CallPolicy(
+                    id = "mode_busy",
+                    name = "Busy Mode",
+                    kind = com.callpilot.phone.ai.policy.PolicyKind.MODE,
+                    active = true,
+                    matcher = com.callpilot.phone.ai.policy.PolicyMatcher(
+                        target = com.callpilot.phone.ai.policy.PolicyTargetScope.ANY,
+                    ),
+                    routing = com.callpilot.phone.ai.policy.PolicyRoutingConfig(
+                        action = com.callpilot.phone.ai.policy.PolicyRoutingAction.SCREEN_WITH_AI,
+                    ),
+                ),
             ),
         )
-
-        composeRule.setContent {
-            RelayTheme {
-                AssistantScreen(
-                    uiState = uiState,
-                    onOpenSettings = {},
-                    onSelectMode = {},
-                    onSelectModeWithTimer = { mode, mins, revert ->
-                        timerCalls.add(Triple(mode, mins, revert))
-                        uiState = uiState.copy(
-                            assistantMode = mode,
-                            activeModeExpiresAtMs = System.currentTimeMillis() + (mins ?: 0) * 60_000L,
-                            activeModeRevertTo = revert,
-                        )
-                    },
-                    onClearModeTimer = {
-                        clearedCount++
-                        uiState = uiState.copy(activeModeExpiresAtMs = 0L)
-                    },
-                )
+        try {
+            composeRule.setContent {
+                RelayTheme {
+                    AssistantScreen(
+                        uiState = DialerMainUiState(assistantMode = AssistantMode.BUSY),
+                        onOpenSettings = {},
+                        onSelectMode = {},
+                    )
+                }
             }
+            composeRule.waitForIdle()
+
+            composeRule.onAllNodesWithText("Busy Mode").onFirst().assertIsDisplayed()
+            composeRule.onNodeWithText("Turn Off AI").performClick()
+            composeRule.waitForIdle()
+            assertTrue(com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
+            composeRule.onNodeWithText("Resume AI").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            assertTrue(!com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
+        } finally {
+            com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
         }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Answering mode").performClick()
-        composeRule.onNodeWithText("Takes messages. Only urgent calls reach you.").performClick()
-        composeRule.onNodeWithText("How long should Busy stay on?").assertIsDisplayed()
-        composeRule.onNodeWithText("2 hours").performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(listOf(Triple(AssistantMode.BUSY, 120, AssistantMode.OFF)), timerCalls)
-        composeRule.onNodeWithText("Answering mode").performClick()
-        composeRule.onNodeWithText("Clear timer").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, clearedCount)
-
-        // When OFF, timer strip hides automatically
-        uiState = uiState.copy(assistantMode = AssistantMode.OFF)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Clear timer").assertDoesNotExist()
     }
 
     @Test
@@ -2439,7 +2401,6 @@ class RelayComposeUiTest {
 
     @Test
     fun bridgeSetupTriggerOpensBridgeSetupWithoutReopeningConsumedFullChat() {
-        val chatTrigger = kotlinx.coroutines.flow.MutableStateFlow(0L)
         val bridgeTrigger = kotlinx.coroutines.flow.MutableStateFlow(0L)
         var showAssistant by mutableStateOf(true)
 
@@ -2450,9 +2411,7 @@ class RelayComposeUiTest {
                         uiState = DialerMainUiState(assistantMode = AssistantMode.BUSY),
                         onOpenSettings = {},
                         onSelectMode = {},
-                        openFullChatTriggerFlow = chatTrigger,
                         openBridgeSetupTriggerFlow = bridgeTrigger,
-                        onConsumeFullChatTrigger = { chatTrigger.value = 0L },
                         onConsumeBridgeSetupTrigger = { bridgeTrigger.value = 0L },
                     )
                 }
@@ -2460,24 +2419,17 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        // First trigger Jarvis Chat -> consumes chatTrigger back to 0L
-        chatTrigger.value = 101L
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Chat options").assertIsDisplayed()
-        assertEquals(0L, chatTrigger.value)
-
-        // Simulate leaving Jarvis tab (e.g. switching back to Home) and then tapping Turn On Bridge
+        // Simulate leaving Jarvis tab and tapping Turn On Bridge
         showAssistant = false
         composeRule.waitForIdle()
         bridgeTrigger.value = 202L
         showAssistant = true
         composeRule.waitForIdle()
 
-        // Must open Call Bridge Setup instead of re-opening stale Full Chat
+        // Must open Call Bridge Setup and consume trigger cleanly
         assertEquals(0L, bridgeTrigger.value)
         composeRule.onNodeWithText("CallPilot Call Bridge").assertIsDisplayed()
         composeRule.onNodeWithText("Auto-Setup Call Bridge (Guided)").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Chat options").assertDoesNotExist()
     }
 
     @Test

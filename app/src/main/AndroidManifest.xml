@@ -94,6 +94,13 @@
                 <data android:mimeType="vnd.android.cursor.dir/calls" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="callpilot-mcp" android:host="pair" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -711,6 +718,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Firebase Cloud Messaging handler for zero-idle-battery MCP Live RPC & offline queue wake -->
+        <service
+            android:name=".ai.mcp.CallPilotFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <!-- Delivers the Shizuku binder to Phonexa (call recording). Protected by a system-only permission. -->
         <provider

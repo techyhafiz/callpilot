@@ -4,6 +4,9 @@ import android.os.Build
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.telecom.TelecomManager
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.extensions.isEmergencyPhoneNumber
 import org.fossify.commons.extensions.baseConfig
@@ -100,7 +103,11 @@ class SimpleCallScreeningService : CallScreeningService() {
                     } catch (_: Exception) {
                         false
                     }
-                    respondToCall(callDetails, isBlocked = blocked)
+                    if (blocked) {
+                        respondToCall(callDetails, isBlocked = true)
+                    } else {
+                        respondWithCompiledPolicyOrAllow(callDetails, number)
+                    }
                 }
             }
 
@@ -109,9 +116,77 @@ class SimpleCallScreeningService : CallScreeningService() {
             }
 
             else -> {
-                respondToCall(callDetails, isBlocked = false)
+                respondWithCompiledPolicyOrAllow(callDetails, number = null)
             }
         }
+    }
+
+    private fun respondWithCompiledPolicyOrAllow(callDetails: Call.Details, number: String?) {
+        val state = CallPolicyStore.ensureLoaded(this)
+        if (!state.initialized && !state.offlineBusyFallbackActive) {
+            respondToCall(callDetails, isBlocked = false)
+            return
+        }
+        val resolvedName = if (number != null) lookupDisplayNamePreRing(number) else null
+        val isSaved = if (resolvedName != null) {
+            true
+        } else if (number != null) {
+            runCatching {
+                SimpleContactsHelper(this).existsSync(number, null) != ContactLookupResult.NotFound
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        val nowMs = System.currentTimeMillis()
+        val recentRings = CallPolicyStore.getRecentRingsForNumber(number, nowMs) + nowMs
+        val eval = PolicyEvaluator.evaluate(
+            state = state,
+            callerNumber = number,
+            callerName = resolvedName,
+            isSavedContact = isSaved,
+            nowMs = nowMs,
+            recentRingTimestampsMs = recentRings,
+            autoAnswerUnknownToggle = config.jarvisAutoAnswerUnknownCalls,
+        )
+        when (eval.action) {
+            PolicyRoutingAction.REJECT_CALL -> respondToCall(callDetails, isBlocked = true)
+            PolicyRoutingAction.SILENCE_RING -> respondSilenceOnly(callDetails)
+            else -> respondToCall(callDetails, isBlocked = false)
+        }
+    }
+
+    private fun lookupDisplayNamePreRing(number: String): String? {
+        val uri = android.net.Uri.withAppendedPath(
+            android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+            android.net.Uri.encode(number),
+        )
+        return runCatching {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun respondSilenceOnly(callDetails: Call.Details) {
+        val builder = CallResponse.Builder()
+            .setDisallowCall(false)
+            .setRejectCall(false)
+            .setSkipCallLog(false)
+            .setSkipNotification(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setSilenceCall(true)
+        }
+        runCatching { respondToCall(callDetails, builder.build()) }
     }
 
     internal fun buildCallResponse(isBlocked: Boolean): CallResponse {

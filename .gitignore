@@ -17,3 +17,11 @@ fastlane/report.xml
 _refs/
 stitch_ai_mobile_call_assistant.zip
 app/libs/*.aar
+
+# Firebase & Cloudflare Worker local secrets / build artifacts
+app/google-services.json
+firebase-service-account*.json
+mcp-worker/node_modules/
+mcp-worker/.wrangler/
+mcp-worker/.dev.vars
+mcp-worker/dist/

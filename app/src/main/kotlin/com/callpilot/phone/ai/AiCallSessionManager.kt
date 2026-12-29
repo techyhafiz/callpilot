@@ -9,6 +9,12 @@ import com.callpilot.phone.ai.audio.LocalSpeakerTxPlayer
 import com.callpilot.phone.ai.audio.MicTestAudioSource
 import com.callpilot.phone.ai.audio.SelfCallAudioEngine
 import com.callpilot.phone.ai.audio.WavFileReader
+import com.callpilot.phone.ai.mcp.McpCloudClient
+import com.callpilot.phone.ai.mcp.McpCloudConfigStore
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluationResult
+import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
 import com.callpilot.phone.ai.stt.EnergyVadSegmenter
 import com.callpilot.phone.ai.stt.IndicConformerManager
 import com.callpilot.phone.ai.stt.Phase1SttEngine
@@ -158,6 +164,10 @@ object AiCallSessionManager {
     private var aiUnlockJob: Job? = null
     private var aiThinkingWatchdogJob: Job? = null
     private var aiSpeakingWatchdogJob: Job? = null
+    private var maxDurationWatchdogJob: Job? = null
+
+    @Volatile
+    private var activeCompiledPolicyEval: PolicyEvaluationResult? = null
     private var outboundHelloTimeoutJob: Job? = null
 
     private val currentTurnLiveBuffer = StringBuilder()
@@ -371,21 +381,31 @@ object AiCallSessionManager {
         cancelAutoAnswer()
         initialize(appCtx)
         AiVaultStore.ensureLoaded(appCtx)
-        val activeMode = _state.value.activePreset
-        val policy = AiSettingsStore.policyForMode(activeMode)
-        val autoAnswerUnknown = appCtx.config.jarvisAutoAnswerUnknownCalls
-        if (!policy.autoAnswerAfter3s && !autoAnswerUnknown) return
+        val initialPolicyState = CallPolicyStore.ensureLoaded(appCtx)
         val settings = AiSettingsStore.ensureLoaded(appCtx)
         if (settings.geminiApiKey.isBlank()) return
 
         val rawNumberPre = runCatching { call.details?.handle?.schemeSpecificPart }.getOrNull()
         val cnapNamePre = runCatching { call.details?.callerDisplayName?.trim() }.getOrNull()
+        val ringHistory = CallPolicyStore.recordIncomingRing(rawNumberPre)
+
+        val pairedForPreAnswerSync = McpCloudConfigStore.ensureLoaded(appCtx).isPaired
+        val hasAnyActivePath = pairedForPreAnswerSync ||
+            initialPolicyState.initialized ||
+            initialPolicyState.offlineBusyFallbackActive ||
+            appCtx.config.jarvisAutoAnswerUnknownCalls ||
+            _state.value.activePreset != AssistantMode.OFF
+        if (!hasAnyActivePath) return
 
         autoAnswerJob = scope.launch {
             var resolvedNamePre: String? = null
             var isSavedPre = false
-            var decision = AutoAnswerDecision(shouldAutoAnswer = false)
+            var compiledEval: PolicyEvaluationResult? = null
             withContext(Dispatchers.IO) {
+                // Fast 800 ms pre-answer check so any offline queued MCP command applies before Jarvis speaks
+                if (pairedForPreAnswerSync) {
+                    runCatching { McpCloudClient.drainPendingQueue(appCtx, timeoutMs = 800L) }
+                }
                 val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
                     appCtx,
                     android.Manifest.permission.READ_CONTACTS,
@@ -397,43 +417,29 @@ object AiCallSessionManager {
                     !AiSettingsStore.isLikelyPhoneOrUnknown(savedContactName ?: cnapNamePre)
                 }
                 resolvedNamePre = if (isSavedPre) savedContactName ?: cnapNamePre else null
-                val displayPre = resolvedNamePre ?: cnapNamePre
-                val androidGroupsPre = rawNumberPre?.takeIf { it.isNotBlank() }?.let {
-                    com.callpilot.phone.helpers.ContactCategoryHelper.queryGroupTitlesForPhoneNumber(appCtx, it)
-                }.orEmpty()
-                val resolvedProfile = AiVaultStore.resolveEffectiveCallProfile(
-                    context = appCtx,
-                    callerName = if (isSavedPre) displayPre else null,
+                val latestPolicyState = CallPolicyStore.ensureLoaded(appCtx)
+                compiledEval = PolicyEvaluator.evaluate(
+                    state = latestPolicyState,
                     callerNumber = rawNumberPre,
+                    callerName = resolvedNamePre ?: cnapNamePre,
                     isSavedContact = isSavedPre,
-                    androidGroupTitles = androidGroupsPre,
-                )
-                decision = evaluateAutoAnswerDecision(
-                    activeMode = activeMode,
-                    autoAnswerUnknownEnabled = appCtx.config.jarvisAutoAnswerUnknownCalls,
-                    isSavedContact = isSavedPre,
-                    resolvedProfile = resolvedProfile,
-                    displayName = displayPre,
+                    recentRingTimestampsMs = ringHistory,
+                    autoAnswerUnknownToggle = appCtx.config.jarvisAutoAnswerUnknownCalls,
                 )
             }
-            if (!decision.shouldAutoAnswer) {
-                decision.bypassReason?.let { reason ->
-                    appendEntry(
-                        TranscriptSpeaker.SYSTEM,
-                        "$reason: letting phone ring directly in ${activeMode.label} mode.",
-                    )
+            val eval = compiledEval ?: return@launch
+            if (eval.action != PolicyRoutingAction.SCREEN_WITH_AI) {
+                if (eval.repeatBypassTriggered || eval.winningPolicy != null) {
+                    appendEntry(TranscriptSpeaker.SYSTEM, eval.reason)
                 }
                 return@launch
             }
 
-            fun isStillEligible(): Boolean =
-                _state.value.activePreset != AssistantMode.OFF ||
-                    (decision.isUnknownOnlyTrigger && appCtx.config.jarvisAutoAnswerUnknownCalls)
-
-            for (sec in 3 downTo 1) {
+            val delaySec = eval.answerDelaySec.coerceIn(0, 25)
+            for (sec in delaySec downTo 1) {
                 val stillRinging = call.getStateCompat() == Call.STATE_RINGING &&
                     CallManager.getRingingCall() == call &&
-                    isStillEligible()
+                    !CallPolicyStore.state.value.globalAiPaused
                 if (!stillRinging) {
                     _state.update { it.copy(autoAnswerSecondsRemaining = null) }
                     return@launch
@@ -443,10 +449,11 @@ object AiCallSessionManager {
             }
             val readyToPick = call.getStateCompat() == Call.STATE_RINGING &&
                 CallManager.getRingingCall() == call &&
-                isStillEligible()
+                !CallPolicyStore.state.value.globalAiPaused
             _state.update { it.copy(autoAnswerSecondsRemaining = null) }
             if (!readyToPick) return@launch
 
+            activeCompiledPolicyEval = eval
             val rawNumber = runCatching { call.details?.handle?.schemeSpecificPart }.getOrNull()
             val cnapName = runCatching { call.details?.callerDisplayName?.trim() }.getOrNull()
             val finalCallerName = if (isSavedPre) {
@@ -714,6 +721,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
@@ -1534,6 +1544,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
@@ -1739,6 +1752,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
@@ -1801,6 +1817,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         turnGeneration.incrementAndGet()
@@ -2205,35 +2224,66 @@ object AiCallSessionManager {
             )
         }
         val activePersona = resolvedProfile.persona
+        val policyState = CallPolicyStore.ensureLoaded(appCtx)
+        val compiledEval = if (!isSelfCall && !isTestBench && outboundObjective.isNullOrBlank()) {
+            activeCompiledPolicyEval ?: PolicyEvaluator.evaluate(
+                state = policyState,
+                callerNumber = callerNumber,
+                callerName = callerName,
+                isSavedContact = isSavedContact,
+                autoAnswerUnknownToggle = appCtx.config.jarvisAutoAnswerUnknownCalls,
+            ).takeIf { it.winningPolicy != null }
+        } else {
+            null
+        }
         val activeCustomMode = if (!isSelfCall && !isTestBench) {
             AiVaultStore.getActiveCustomMode(appCtx)
         } else {
             null
         }
-        val effectiveAllowHandoff = (activeCustomMode?.allowHandoff ?: policy.allowHandoff) && !isSelfCall
-        val prompt = AiSettingsStore.buildSystemPrompt(
-            snapshot = settings,
-            modePreset = _state.value.activePreset,
-            callerName = callerName,
-            callerNumber = callerNumber,
-            outboundObjective = outboundObjective,
-            isTestBench = isTestBench,
-            activeMemories = activeMemories,
-            isSelfCall = isSelfCall,
-            activePersona = activePersona,
-            callerGroup = resolvedProfile.callerGroup,
-            contactOverride = resolvedProfile.contactOverride,
-            inferredRegisterHint = resolvedProfile.inferredRegisterHint,
-            priorSummaries = resolvedProfile.priorSummaries,
-            trainingRules = AiVaultStore.activeTrainingRulesForLiveCalls(appCtx),
-            activeCustomMode = activeCustomMode,
-        )
-        val resolvedVoiceName = AiVaultStore.effectiveVoiceName(
-            context = appCtx,
-            persona = activePersona,
-            callerGroup = resolvedProfile.callerGroup,
-            contactOverride = resolvedProfile.contactOverride,
-        )
+        val effectiveAllowHandoff = when {
+            isSelfCall -> false
+            compiledEval != null -> compiledEval.allowHandoffTool
+            else -> activeCustomMode?.allowHandoff ?: policy.allowHandoff
+        }
+        val prompt = if (compiledEval != null) {
+            PolicyEvaluator.buildCompiledVoicePrompt(
+                identity = policyState.voiceIdentity,
+                eval = compiledEval,
+                callerName = callerName,
+                callerNumber = callerNumber,
+            )
+        } else {
+            AiSettingsStore.buildSystemPrompt(
+                snapshot = settings,
+                modePreset = _state.value.activePreset,
+                callerName = callerName,
+                callerNumber = callerNumber,
+                outboundObjective = outboundObjective,
+                isTestBench = isTestBench,
+                activeMemories = activeMemories,
+                isSelfCall = isSelfCall,
+                activePersona = activePersona,
+                callerGroup = resolvedProfile.callerGroup,
+                contactOverride = resolvedProfile.contactOverride,
+                inferredRegisterHint = resolvedProfile.inferredRegisterHint,
+                priorSummaries = resolvedProfile.priorSummaries,
+                trainingRules = AiVaultStore.activeTrainingRulesForLiveCalls(appCtx),
+                activeCustomMode = activeCustomMode,
+            )
+        }
+        val resolvedVoiceName = compiledEval?.effectiveVoice
+            ?: AiVaultStore.effectiveVoiceName(
+                context = appCtx,
+                persona = activePersona,
+                callerGroup = resolvedProfile.callerGroup,
+                contactOverride = resolvedProfile.contactOverride,
+            )
+        if (!isSelfCall && !isTestBench) {
+            val maxSec = compiledEval?.maxCallDurationSec ?: 300
+            val wrapUpSec = compiledEval?.politeWrapUpAtSec ?: 285
+            startMaxCallDurationWatchdog(maxSec, wrapUpSec)
+        }
         val useServerTelephonyVad = !isSelfCall && !isTestBench
         serverTelephonyVadActive = useServerTelephonyVad
         return voiceClient.startSession(
@@ -2623,6 +2673,25 @@ object AiCallSessionManager {
         }
     }
 
+    private fun startMaxCallDurationWatchdog(maxDurationSec: Int, politeWrapUpAtSec: Int) {
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = scope.launch {
+            val wrapMs = politeWrapUpAtSec.coerceAtLeast(10) * 1000L
+            delay(wrapMs)
+            if (_state.value.mode != AiCallMode.AI_HANDLING) return@launch
+            voiceClient.sendWhisperHint(
+                "Maximum call duration is almost reached. Politely say goodbye in one short sentence and end the call now.",
+            )
+            appendEntry(TranscriptSpeaker.SYSTEM, "Wrapping up call politely before ${maxDurationSec}s limit.")
+            val remainMs = (maxDurationSec - politeWrapUpAtSec).coerceAtLeast(5) * 1000L
+            delay(remainMs)
+            if (_state.value.mode == AiCallMode.AI_HANDLING) {
+                appendEntry(TranscriptSpeaker.SYSTEM, "Ended AI call cleanly at ${maxDurationSec}s limit.")
+                CallManager.reject()
+            }
+        }
+    }
+
     private fun startAiThinkingWatchdog() {
         aiThinkingWatchdogJob?.cancel()
         val gen = turnGeneration.get()
@@ -2705,6 +2774,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         val hasCueOrCallerSpeech = !pendingGreetingCue.isNullOrBlank() ||
@@ -2733,6 +2805,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         aiUnlockJob?.cancel()
@@ -2790,6 +2865,9 @@ object AiCallSessionManager {
         aiThinkingWatchdogJob = null
         aiSpeakingWatchdogJob?.cancel()
         aiSpeakingWatchdogJob = null
+        maxDurationWatchdogJob?.cancel()
+        maxDurationWatchdogJob = null
+        activeCompiledPolicyEval = null
         outboundHelloTimeoutJob?.cancel()
         outboundHelloTimeoutJob = null
         aiUnlockJob?.cancel()

@@ -13,6 +13,11 @@ plugins {
     id("jacoco")
 }
 
+// Apply Google Services only when app/google-services.json is present so keyless/FOSS builds stay green.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // --- scrcpy-server (call recording) ---
 // scrcpy-server is a prebuilt binary from scrcpy (Genymobile, Apache-2.0). The approach of running it
 // through Shizuku comes from ShizuCallRecorder (kitsumed, GPL-3.0 with additional terms). See NOTICE.
@@ -320,6 +325,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.80")
