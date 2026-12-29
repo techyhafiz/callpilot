@@ -367,6 +367,11 @@ fun CallBridgeAndKeySheetContent(
                                         modifier = Modifier.weight(1.2f).heightIn(min = 42.dp),
                                     ) { Text(if (manualBusy) "Pairing..." else "Pair & Start", maxLines = 1) }
                                 }
+                                Text(
+                                    text = "Tip: keep the pairing code popup open and reply from the notification shade (switching apps closes Android's pairing port).",
+                                    style = RelayTextTokens.bodySm,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }

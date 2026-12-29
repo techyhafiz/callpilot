@@ -224,6 +224,12 @@ object PhonexaAdbBridgeManager {
         return if (msg != null) "${root.javaClass.simpleName}: $msg" else root.javaClass.simpleName
     }
 
+    fun updateConnectPort(port: Int) {
+        if (port in 1024..65535) {
+            _state.update { it.copy(connectPort = port) }
+        }
+    }
+
     /**
      * Tracks live Wireless Debugging pairing & connect ports via mDNS without modifying UI phase
      * or posting a notification — used alongside guided Accessibility Auto-Setup.
@@ -232,6 +238,7 @@ object PhonexaAdbBridgeManager {
     fun startMdnsDiscoverySilently(context: Context) {
         val appCtx = context.applicationContext
         stopWatchers()
+        _state.update { it.copy(pairingHost = null, pairingPort = null) }
         startMdnsListeners(appCtx, postNotifications = false)
     }
 
@@ -243,6 +250,8 @@ object PhonexaAdbBridgeManager {
             it.copy(
                 status = BridgeStatus.SEARCHING_PAIRING,
                 isPaired = isDevicePaired(appCtx),
+                pairingHost = null,
+                pairingPort = null,
                 statusDetail = "Searching for Wireless Debugging pairing service... Open 'Pair device with pairing code' in Settings.",
                 errorMessage = null,
             )
@@ -262,6 +271,11 @@ object PhonexaAdbBridgeManager {
     private fun startMdnsListeners(appCtx: Context, postNotifications: Boolean) {
         val mdns = AdbMdns(appCtx, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { hostAddress, port ->
             if (port > 0) {
+                val knownConnect = _state.value.connectPort
+                if (knownConnect != null && port == knownConnect) {
+                    Log.w(TAG, "Ignoring mDNS pairing callback matching connectPort=$port")
+                    return@AdbMdns
+                }
                 val host = hostAddress?.hostAddress ?: "127.0.0.1"
                 Log.i(TAG, "mDNS pairing port discovered host=$host port=$port")
                 _state.update { cur ->
@@ -329,6 +343,7 @@ object PhonexaAdbBridgeManager {
 
         val liveMdnsHost = _state.value.pairingHost
         val liveMdnsPort = _state.value.pairingPort
+        val knownConnectPort = _state.value.connectPort
         val host = explicitHost?.takeIf { it.isNotBlank() }
             ?: liveMdnsHost
             ?: "127.0.0.1"
@@ -342,6 +357,9 @@ object PhonexaAdbBridgeManager {
             }
             return@withContext false
         }
+        if (explicitPort != null && knownConnectPort != null && explicitPort == knownConnectPort) {
+            Log.w(TAG, "explicitPort=$explicitPort matches known connectPort; prioritizing live mDNS pairingPort=$liveMdnsPort")
+        }
 
         _state.update {
             it.copy(
@@ -352,12 +370,18 @@ object PhonexaAdbBridgeManager {
         }
 
         val attempts = buildList {
-            add(host to port)
-            if (host != "127.0.0.1") add("127.0.0.1" to port)
-            if (explicitPort != null && liveMdnsPort != null && liveMdnsPort > 0 && liveMdnsPort != explicitPort) {
+            if (explicitPort != null && explicitPort != knownConnectPort) {
+                add(host to explicitPort)
+                if (host != "127.0.0.1") add("127.0.0.1" to explicitPort)
+            }
+            if (liveMdnsPort != null && liveMdnsPort > 0 && liveMdnsPort != knownConnectPort) {
                 val mdnsHost = liveMdnsHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
                 add(mdnsHost to liveMdnsPort)
                 if (mdnsHost != "127.0.0.1") add("127.0.0.1" to liveMdnsPort)
+            }
+            if (isEmpty()) {
+                add(host to port)
+                if (host != "127.0.0.1") add("127.0.0.1" to port)
             }
         }.distinct()
 
@@ -412,13 +436,20 @@ object PhonexaAdbBridgeManager {
                     errorMessage = "Pairing failed ($lastHost:$lastPort): $detail",
                 )
             }
+            val replyPort = liveMdnsPort?.takeIf { it > 0 && it != knownConnectPort }
+                ?: lastPort.takeIf { it != knownConnectPort }
+            val replyHost = if (replyPort == liveMdnsPort) {
+                liveMdnsHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+            } else {
+                lastHost
+            }
             postPairingNotification(
                 context = appCtx,
                 title = "Pairing Failed",
                 body = detail,
-                host = lastHost,
-                port = lastPort,
-                allowReply = true,
+                host = replyHost,
+                port = replyPort,
+                allowReply = replyPort != null,
             )
             return@withContext false
         }

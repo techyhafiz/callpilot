@@ -15,6 +15,7 @@ import com.callpilot.phone.ui.main.AssistantMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -261,6 +262,50 @@ class Phase1SttEngineTest {
         assertTrue(BridgeAutoSetupParser.isWirelessDebuggingLabel("Wireless debugging"))
         assertTrue(BridgeAutoSetupParser.isPairWithCodeLabel("Pair device with pairing code"))
         assertTrue(BridgeAutoSetupParser.isAllowWirelessDialog(listOf("Allow wireless debugging on this network?")))
+    }
+
+    @Test
+    fun autoSetupParserNeverMixesBackgroundConnectPortWithPairingDialogCode() {
+        assertNull(
+            BridgeAutoSetupParser.extractPairingInfo(
+                listOf("Pair with device", "Wi-Fi pairing code", "415012", "192.168.1.2:44019"),
+                excludedPort = 44019,
+            ),
+        )
+        assertTrue(
+            BridgeAutoSetupParser.isPairingCodeDialog(
+                listOf("Pair with device", "Wi-Fi pairing code", "415012"),
+            ),
+        )
+        assertEquals(
+            "415012",
+            BridgeAutoSetupParser.extractPairingCodeOnly(
+                listOf("Pair with device", "Wi-Fi pairing code", "415012"),
+            ),
+        )
+        assertFalse(
+            BridgeAutoSetupParser.isPairingCodeDialog(
+                listOf("Wireless debugging", "Pair device with pairing code", "192.168.1.2:44019"),
+            ),
+        )
+        assertEquals(
+            com.callpilot.phone.ai.bridge.ExtractedPairingInfo(
+                code = "415012",
+                host = "192.168.1.2",
+                port = 46087,
+            ),
+            BridgeAutoSetupParser.extractPairingInfo(
+                listOf(
+                    "192.168.1.2:44019",
+                    "Pair with device",
+                    "Wi-Fi pairing code",
+                    "415012",
+                    "IP address & Port",
+                    "192.168.1.2:46087",
+                ),
+                excludedPort = 44019,
+            ),
+        )
     }
 
     @Test

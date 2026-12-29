@@ -25,9 +25,9 @@ object BridgeAutoSetupParser {
     private val spacedSingleDigitsRegex = Regex("""(?<!\d)(\d)\s+(\d)\s+(\d)\s+(\d)\s+(\d)\s+(\d)(?!\d)""")
     private val singleDigitRegex = Regex("""^\s*(\d)\s*$""")
 
-    fun extractEndpoint(texts: List<String>): ExtractedEndpoint? {
+    fun extractEndpoint(texts: List<String>, excludedPort: Int? = null): ExtractedEndpoint? {
         for (raw in texts) {
-            findEndpointInString(raw)?.let { return it }
+            findEndpointInString(raw, excludedPort)?.let { return it }
         }
         // Handle OEMs that split IPv4 and ":port" or "port" across consecutive sibling TextViews.
         for (i in texts.indices) {
@@ -37,7 +37,7 @@ object BridgeAutoSetupParser {
             for (j in (i + 1)..minOf(i + 2, texts.lastIndex)) {
                 val portMatch = standalonePortRegex.matchEntire(texts[j]) ?: continue
                 val port = portMatch.groupValues[1].toIntOrNull() ?: continue
-                if (port in 1024..65535) {
+                if (port in 1024..65535 && port != excludedPort) {
                     return ExtractedEndpoint(host = host, port = port)
                 }
             }
@@ -45,42 +45,35 @@ object BridgeAutoSetupParser {
         return null
     }
 
-    private fun findEndpointInString(raw: String): ExtractedEndpoint? {
+    private fun findEndpointInString(raw: String, excludedPort: Int? = null): ExtractedEndpoint? {
         for (m in endpointRegex.findAll(raw)) {
             val host = m.groupValues[1]
             val port = m.groupValues[2].toIntOrNull() ?: continue
-            if (port in 1024..65535 && isValidIpv4(host)) {
+            if (port in 1024..65535 && port != excludedPort && isValidIpv4(host)) {
                 return ExtractedEndpoint(host = host, port = port)
             }
         }
         return null
     }
 
-    fun extractPairingInfo(texts: List<String>): ExtractedPairingInfo? {
-        val endpoint = extractEndpoint(texts) ?: return null
+    fun extractPairingCodeOnly(texts: List<String>): String? {
         for (raw in texts) {
             val cleaned = ipv4Regex.replace(endpointRegex.replace(raw, " "), " ").trim()
             if (cleaned.isEmpty()) continue
 
             val grouped = groupedSixDigitRegex.find(cleaned)
             if (grouped != null) {
-                val code = grouped.groupValues[1] + grouped.groupValues[2]
-                return ExtractedPairingInfo(code = code, host = endpoint.host, port = endpoint.port)
+                return grouped.groupValues[1] + grouped.groupValues[2]
             }
 
             val direct = sixDigitRegex.find(cleaned)
             if (direct != null) {
-                return ExtractedPairingInfo(
-                    code = direct.groupValues[1],
-                    host = endpoint.host,
-                    port = endpoint.port,
-                )
+                return direct.groupValues[1]
             }
 
             val spacedSingles = spacedSingleDigitsRegex.find(cleaned)
             if (spacedSingles != null) {
-                val code = (1..6).joinToString("") { spacedSingles.groupValues[it] }
-                return ExtractedPairingInfo(code = code, host = endpoint.host, port = endpoint.port)
+                return (1..6).joinToString("") { spacedSingles.groupValues[it] }
             }
         }
 
@@ -91,17 +84,30 @@ object BridgeAutoSetupParser {
             if (m != null) {
                 consecutiveDigits.append(m.groupValues[1])
                 if (consecutiveDigits.length == 6) {
-                    return ExtractedPairingInfo(
-                        code = consecutiveDigits.toString(),
-                        host = endpoint.host,
-                        port = endpoint.port,
-                    )
+                    return consecutiveDigits.toString()
                 }
             } else if (raw.isNotBlank()) {
                 consecutiveDigits = StringBuilder()
             }
         }
         return null
+    }
+
+    fun isPairingCodeDialog(texts: List<String>): Boolean {
+        if (isDeveloperOptionsListScreen(texts)) return false
+        return texts.any { raw ->
+            val norm = normalize(raw)
+            norm.contains("wi-fi pairing code") ||
+                norm.contains("wifi pairing code") ||
+                norm.contains("pair with device") ||
+                (norm.contains("pairing code") && !norm.contains("pair device with pairing code"))
+        }
+    }
+
+    fun extractPairingInfo(texts: List<String>, excludedPort: Int? = null): ExtractedPairingInfo? {
+        val endpoint = extractEndpoint(texts, excludedPort) ?: return null
+        val code = extractPairingCodeOnly(texts) ?: return null
+        return ExtractedPairingInfo(code = code, host = endpoint.host, port = endpoint.port)
     }
 
     fun isDeveloperOptionsListScreen(texts: List<String>): Boolean {

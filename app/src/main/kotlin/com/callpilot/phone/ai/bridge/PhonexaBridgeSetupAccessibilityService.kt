@@ -64,6 +64,9 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
         @Volatile
         private var pairingClickAttempts: Int = 0
 
+        @Volatile
+        private var knownConnectPort: Int? = null
+
         fun resetStepState() {
             tappedVersionSubmenu = false
             devOptionsScrollAttempts = 0
@@ -73,6 +76,7 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
             lastPairingClickAtMs = 0L
             lastActionAtMs = 0L
             lastToggleAtMs = 0L
+            knownConnectPort = null
         }
 
         fun requestRescan(resetPairingClick: Boolean = true) {
@@ -222,13 +226,58 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
         now: Long,
         allowThrottledActions: Boolean,
     ) {
-        // Priority 1 (UNTHROTTLED): Capture 6-digit pairing code + IP:port from a single dialog
-        // window FIRST so we strictly use the dialog's pairing port (not the background connect port).
+        // Record the background Wireless Debugging screen's TLS connect port FIRST so it can
+        // never be confused with the pairing dialog's ephemeral pairing port.
         for (snap in snapshots) {
-            val pairingInfo = BridgeAutoSetupParser.extractPairingInfo(snap.texts)
+            if (BridgeAutoSetupParser.isWirelessDebuggingDetailScreen(snap.texts) &&
+                !BridgeAutoSetupParser.isPairingCodeDialog(snap.texts)
+            ) {
+                BridgeAutoSetupParser.extractEndpoint(snap.texts)?.let { ep ->
+                    knownConnectPort = ep.port
+                    PhonexaAdbBridgeManager.updateConnectPort(ep.port)
+                }
+            }
+        }
+        val excludedConnectPort = knownConnectPort ?: PhonexaAdbBridgeManager.state.value.connectPort
+
+        // Priority 1 (UNTHROTTLED): Capture 6-digit pairing code + pairing IP:port strictly from
+        // a single dialog window, excluding the background connect port.
+        for (snap in snapshots) {
+            val pairingInfo = BridgeAutoSetupParser.extractPairingInfo(
+                texts = snap.texts,
+                excludedPort = excludedConnectPort,
+            )
             if (pairingInfo != null) {
                 BridgeAutoSetupController.onPairingCaptured(applicationContext, pairingInfo)
                 return
+            }
+        }
+
+        // If the pairing dialog already shows the 6-digit code before Android finishes registering
+        // the ephemeral pairing port (~0.5-1.5s later), use live mDNS if ready or wait cleanly
+        // WITHOUT merging the background connect port or touching the dialog.
+        for (snap in snapshots) {
+            if (BridgeAutoSetupParser.isPairingCodeDialog(snap.texts)) {
+                val code = BridgeAutoSetupParser.extractPairingCodeOnly(snap.texts)
+                if (code != null) {
+                    val livePort = PhonexaAdbBridgeManager.state.value.pairingPort
+                        ?.takeIf { it > 0 && it != excludedConnectPort }
+                    if (livePort != null) {
+                        val liveHost = PhonexaAdbBridgeManager.state.value.pairingHost
+                            ?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+                        BridgeAutoSetupController.onPairingCaptured(
+                            applicationContext,
+                            ExtractedPairingInfo(code = code, host = liveHost, port = livePort),
+                        )
+                    } else {
+                        BridgeAutoSetupController.updateOverlayMessage(
+                            context = applicationContext,
+                            title = "Reading Pairing Port...",
+                            message = "Code $code detected — waiting for Android to open the pairing port...",
+                        )
+                    }
+                    return
+                }
             }
         }
 
@@ -259,14 +308,6 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
                     return
                 }
             }
-        }
-
-        // Fallback pairing extraction across merged foreground windows if an OEM splits dialog nodes.
-        val allTexts = snapshots.flatMap { it.texts }
-        val mergedPairing = BridgeAutoSetupParser.extractPairingInfo(allTexts)
-        if (mergedPairing != null) {
-            BridgeAutoSetupController.onPairingCaptured(applicationContext, mergedPairing)
-            return
         }
 
         if (!allowThrottledActions && now - lastActionAtMs < 450L) return

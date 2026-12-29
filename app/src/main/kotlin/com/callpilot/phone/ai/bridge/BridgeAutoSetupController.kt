@@ -384,7 +384,9 @@ object BridgeAutoSetupController {
         wirelessRescanJob = null
         actionInFlight.set(false)
         forcePairingFallback = false
-        PhonexaAdbBridgeManager.stopWatchers()
+        if (error == null) {
+            PhonexaAdbBridgeManager.stopWatchers()
+        }
         BridgeGuideOverlay.dismiss(appCtx)
         _state.update {
             it.copy(
