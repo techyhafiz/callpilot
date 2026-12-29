@@ -2622,4 +2622,199 @@ class RelayComposeUiTest {
             cfg.silentAiCallsByDefault = origSilent
         }
     }
+
+    @Test
+    fun contactsScreenDisplaysSyncedMcpGroupsAndDynamicRules() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val mom = sampleContact().copy(
+            id = 10,
+            firstName = "Mom",
+            surname = "",
+            phoneNumbers = arrayListOf(PhoneNumber("+919811111111", Phone.TYPE_MOBILE, "", "+919811111111", true)),
+            contactId = 10,
+        )
+        val sir = sampleContact().copy(
+            id = 11,
+            firstName = "Sharma",
+            surname = "Sir",
+            phoneNumbers = arrayListOf(PhoneNumber("+919822222222", Phone.TYPE_MOBILE, "", "+919822222222", true)),
+            contactId = 11,
+        )
+        com.callpilot.phone.ai.policy.CallPolicyStore.initializeAtomic(
+            context = app,
+            voiceIdentity = com.callpilot.phone.ai.policy.VoiceIdentity(ownerName = "Hafiz"),
+            groups = listOf(
+                com.callpilot.phone.ai.policy.PolicyContactGroup(
+                    id = "family",
+                    name = "Family",
+                    memberNumbers = listOf("+919811111111"),
+                ),
+                com.callpilot.phone.ai.policy.PolicyContactGroup(
+                    id = "faculties",
+                    name = "Faculties",
+                    nameSuffixes = listOf("sir"),
+                ),
+            ),
+            policies = emptyList(),
+        )
+        try {
+            composeRule.setContent {
+                RelayTheme {
+                    ContactsScreen(
+                        uiState = DialerMainUiState(
+                            hasContactsPermission = true,
+                            isLoadingContacts = false,
+                            contacts = listOf(mom, sir),
+                            filteredContacts = listOf(
+                                ContactUiItem(mom, "Mom", "+919811111111"),
+                                ContactUiItem(sir, "Sharma Sir", "+919822222222"),
+                            ),
+                        ),
+                        onOpenSettings = {},
+                        onSearchQueryChange = {},
+                        onRequestPermissions = {},
+                        onCallContact = {},
+                        onOpenContactDetails = {},
+                        onAddNewContact = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Family · 1").assertIsDisplayed()
+            composeRule.onNodeWithText("Faculties · 1").assertIsDisplayed()
+            composeRule.onNodeWithText("Family · 1").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Synced via MCP").assertIsDisplayed()
+            composeRule.onNodeWithText("Mom").assertIsDisplayed()
+            composeRule.onNodeWithText("Sharma Sir").assertDoesNotExist()
+
+            composeRule.onNodeWithText("Faculties · 1").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Ends with: sir").assertIsDisplayed()
+            composeRule.onNodeWithText("Sharma Sir").assertIsDisplayed()
+            composeRule.onNodeWithText("Mom").assertDoesNotExist()
+        } finally {
+            com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+        }
+    }
+
+    @Test
+    fun assistantScreenDisplaysSyncedMcpGroupsVoiceIdentityAndUpdatesShieldsLive() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val cfg = com.callpilot.phone.helpers.Config.newInstance(app)
+        val origUnknown = cfg.jarvisAutoAnswerUnknownCalls
+        cfg.jarvisAutoAnswerUnknownCalls = false
+        com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
+        com.callpilot.phone.ai.policy.CallPolicyStore.initializeAtomic(
+            context = app,
+            voiceIdentity = com.callpilot.phone.ai.policy.VoiceIdentity(
+                ownerName = "Hafiz",
+                assistantName = "Jarvis",
+                defaultVoice = "Charon",
+                defaultTone = "friendly",
+                defaultLanguage = "HINDI",
+            ),
+            groups = listOf(
+                com.callpilot.phone.ai.policy.PolicyContactGroup(
+                    id = "family",
+                    name = "Family",
+                    memberNumbers = listOf("+919811111111"),
+                    memberNames = listOf("Mom"),
+                ),
+            ),
+            policies = emptyList(),
+        )
+        AiSettingsStore.addDictionaryWord(app, "Kulkarni", source = "word")
+        try {
+            composeRule.setContent {
+                RelayTheme {
+                    AssistantScreen(
+                        uiState = DialerMainUiState(assistantMode = AssistantMode.OFF),
+                        onOpenSettings = {},
+                        onSelectMode = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Synced Profile"))
+            composeRule.onNodeWithText("Voice & Identity").assertIsDisplayed()
+            composeRule.onNodeWithText("Charon · friendly").assertIsDisplayed()
+            composeRule.onNodeWithText("AI Dictionary").assertIsDisplayed()
+            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Contact Groups (1)"))
+            composeRule.onNodeWithText("Family").assertIsDisplayed()
+
+            cfg.jarvisAutoAnswerUnknownCalls = true
+            com.callpilot.phone.ai.mcp.McpSyncEvents.notifyShieldsChanged(app)
+            composeRule.waitForIdle()
+            assertTrue(cfg.jarvisAutoAnswerUnknownCalls)
+        } finally {
+            cfg.jarvisAutoAnswerUnknownCalls = origUnknown
+            AiSettingsStore.removeDictionaryWord(app, "Kulkarni")
+            com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+            com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
+        }
+    }
+
+    @Test
+    fun contactProfileScreenMergesMcpGroupsAndPolicies() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        com.callpilot.phone.ai.policy.CallPolicyStore.initializeAtomic(
+            context = app,
+            voiceIdentity = com.callpilot.phone.ai.policy.VoiceIdentity(ownerName = "Hafiz"),
+            groups = listOf(
+                com.callpilot.phone.ai.policy.PolicyContactGroup(
+                    id = "family",
+                    name = "Family",
+                    memberNumbers = listOf("+919811111111"),
+                ),
+            ),
+            policies = listOf(
+                com.callpilot.phone.ai.policy.CallPolicy(
+                    id = "family_ring",
+                    name = "Family Direct Ring",
+                    kind = com.callpilot.phone.ai.policy.PolicyKind.GROUP_RULE,
+                    enabled = true,
+                    active = true,
+                    matcher = com.callpilot.phone.ai.policy.PolicyMatcher(
+                        target = com.callpilot.phone.ai.policy.PolicyTargetScope.GROUP,
+                        groupId = "family",
+                    ),
+                    routing = com.callpilot.phone.ai.policy.PolicyRoutingConfig(
+                        action = com.callpilot.phone.ai.policy.PolicyRoutingAction.RING_DIRECTLY,
+                    ),
+                ),
+            ),
+        )
+        try {
+            composeRule.setContent {
+                RelayTheme {
+                    com.callpilot.phone.ui.contacts.ContactProfileScreen(
+                        profile = com.callpilot.phone.ui.contacts.ContactProfile(
+                            name = "Mom",
+                            photo = null,
+                            numbers = listOf(
+                                com.callpilot.phone.ui.contacts.ProfilePhone(
+                                    number = "+919811111111",
+                                    display = "+91 98111 11111",
+                                    type = "Mobile",
+                                ),
+                            ),
+                            groups = emptyList(),
+                            favourite = true,
+                        ),
+                        onAction = { _, _ -> },
+                        onJarvisCall = { _, _, _ -> },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onAllNodesWithText("Family").onFirst().assertIsDisplayed()
+            composeRule.onNodeWithText("MCP · Family Direct Ring (Ring)").assertIsDisplayed()
+        } finally {
+            com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
+        }
+    }
 }

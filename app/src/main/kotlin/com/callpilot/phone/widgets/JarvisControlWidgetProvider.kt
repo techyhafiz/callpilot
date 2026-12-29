@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import com.callpilot.phone.R
 import com.callpilot.phone.activities.MainActivity
 import com.callpilot.phone.ai.ModeScheduleManager
+import com.callpilot.phone.ai.mcp.McpSyncEvents
 import com.callpilot.phone.ai.policy.CallPolicy
 import com.callpilot.phone.ai.policy.CallPolicyStore
 import com.callpilot.phone.ai.policy.PolicyEvaluator
@@ -79,12 +80,12 @@ class JarvisControlWidgetProvider : AppWidgetProvider() {
                 if (next && appCtx.baseConfig.blockUnknownNumbers) {
                     appCtx.baseConfig.blockUnknownNumbers = false
                 }
-                CallPilotWidgetUpdater.refreshAll(appCtx)
+                McpSyncEvents.notifyShieldsChanged(appCtx)
             }
 
             ACTION_TOGGLE_SILENT -> {
                 appCtx.config.silentAiCallsByDefault = !appCtx.config.silentAiCallsByDefault
-                CallPilotWidgetUpdater.refreshAll(appCtx)
+                McpSyncEvents.notifyShieldsChanged(appCtx)
             }
 
             // Backwards-compatible fallback for any cached pre-update PendingIntent.

@@ -434,4 +434,185 @@ class CompiledPolicyAndMcpTest {
         assertFalse(updated.policies.first { it.id == "mode_old" }.active)
         assertTrue(updated.policies.first { it.id == "mode_new" }.active)
     }
+
+    @Test
+    fun listContactsProjectsRequestedFieldsFiltersAndPaginates() {
+        com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
+        val prevOverride = McpCommandExecutor.contactsOverrideProvider
+        try {
+            val facultyGroup = PolicyContactGroup(
+                id = "faculties",
+                name = "Faculties",
+                nameSuffixes = listOf("sir"),
+            )
+            val familyGroup = PolicyContactGroup(
+                id = "family",
+                name = "Family",
+                memberNumbers = listOf("+919811111111"),
+            )
+            CallPolicyStore.initializeAtomic(
+                context = app,
+                voiceIdentity = VoiceIdentity(ownerName = "Hafiz"),
+                groups = listOf(familyGroup, facultyGroup),
+                policies = emptyList(),
+            )
+            com.callpilot.phone.ai.AiVaultStore.upsertContactAlias(
+                context = app,
+                alias = "Mamma",
+                contactName = "Mom",
+                phoneNumber = "+919811111111",
+                notes = "",
+            )
+            McpCommandExecutor.contactsOverrideProvider = {
+                listOf(
+                    com.callpilot.phone.ai.mcp.DeviceContactEntry(
+                        contactId = 1L,
+                        name = "Mom",
+                        phoneNumber = "+919811111111",
+                        starred = true,
+                        allNumbers = listOf("+919811111111", "+919811111112"),
+                        androidGroups = listOf("VIP"),
+                        email = "mom@example.com",
+                        company = "Home",
+                        notes = "Always ring",
+                    ),
+                    com.callpilot.phone.ai.mcp.DeviceContactEntry(
+                        contactId = 2L,
+                        name = "Sharma Sir",
+                        phoneNumber = "+919822222222",
+                        starred = false,
+                        email = "sharma@college.edu",
+                        company = "CS Dept",
+                    ),
+                    com.callpilot.phone.ai.mcp.DeviceContactEntry(
+                        contactId = 3L,
+                        name = "Arjun",
+                        phoneNumber = "+919833333333",
+                        starred = false,
+                    ),
+                )
+            }
+
+            // 1. Default fields (name, phone_number) returning all contacts
+            val defRes = McpCommandExecutor.execute(app, "list_contacts", JSONObject())
+            assertTrue(defRes.ok)
+            assertEquals(3, defRes.data.getInt("total_contacts"))
+            assertEquals(3, defRes.data.getInt("returned_count"))
+            assertFalse(defRes.data.getBoolean("has_more"))
+            val firstDef = defRes.data.getJSONArray("contacts").getJSONObject(0)
+            assertEquals("Mom", firstDef.getString("name"))
+            assertEquals("+919811111111", firstDef.getString("phone_number"))
+            assertEquals(2, firstDef.length())
+
+            // 2. Single-field projection ["name"]
+            val nameOnlyRes = McpCommandExecutor.execute(
+                app,
+                "list_contacts",
+                JSONObject().put("fields", JSONArray(listOf("name"))),
+            )
+            val arrName = nameOnlyRes.data.getJSONArray("contacts")
+            assertEquals(3, arrName.length())
+            assertEquals(1, arrName.getJSONObject(0).length())
+            assertEquals("Mom", arrName.getJSONObject(0).getString("name"))
+            assertEquals("Arjun", arrName.getJSONObject(1).getString("name"))
+            assertEquals("Sharma Sir", arrName.getJSONObject(2).getString("name"))
+
+            // 3. Rich fields + group_id filter
+            val richRes = McpCommandExecutor.execute(
+                app,
+                "list_contacts",
+                JSONObject()
+                    .put("fields", JSONArray(listOf("name", "all_numbers", "groups", "starred", "alias", "email", "company", "notes")))
+                    .put("group_id", "family"),
+            )
+            assertEquals(1, richRes.data.getInt("total_contacts"))
+            val momObj = richRes.data.getJSONArray("contacts").getJSONObject(0)
+            assertEquals(8, momObj.length())
+            assertEquals(2, momObj.getJSONArray("all_numbers").length())
+            assertTrue(momObj.getBoolean("starred"))
+            assertEquals("Mamma", momObj.getString("alias"))
+            assertEquals("mom@example.com", momObj.getString("email"))
+            assertEquals("Home", momObj.getString("company"))
+            assertEquals("Always ring", momObj.getString("notes"))
+            val momGroups = (0 until momObj.getJSONArray("groups").length()).map { momObj.getJSONArray("groups").getString(it) }
+            assertTrue(momGroups.containsAll(listOf("VIP", "Family")))
+
+            // 4. Dynamic group filter + pagination
+            val facRes = McpCommandExecutor.execute(
+                app,
+                "list_contacts",
+                JSONObject()
+                    .put("fields", JSONArray(listOf("name")))
+                    .put("group_id", "faculties"),
+            )
+            assertEquals(1, facRes.data.getInt("total_contacts"))
+            assertEquals("Sharma Sir", facRes.data.getJSONArray("contacts").getJSONObject(0).getString("name"))
+
+            val pageRes = McpCommandExecutor.execute(
+                app,
+                "list_contacts",
+                JSONObject().put("fields", JSONArray(listOf("name"))).put("offset", 1).put("limit", 1),
+            )
+            assertEquals(3, pageRes.data.getInt("total_contacts"))
+            assertEquals(1, pageRes.data.getInt("returned_count"))
+            assertTrue(pageRes.data.getBoolean("has_more"))
+            assertEquals("Arjun", pageRes.data.getJSONArray("contacts").getJSONObject(0).getString("name"))
+        } finally {
+            McpCommandExecutor.contactsOverrideProvider = prevOverride
+        }
+    }
+
+    @Test
+    fun mcpWriteCommandsBumpSyncRevisionsAndListActionsAreReadOnly() {
+        com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
+        val prevMut = McpCommandExecutor.contactMutationOverride
+        try {
+            assertFalse(McpCommandExecutor.isMutatingToolCall("list_contacts", JSONObject()))
+            assertFalse(McpCommandExecutor.isMutatingToolCall("manage_contact_groups", JSONObject().put("action", "list")))
+            assertFalse(McpCommandExecutor.isMutatingToolCall("manage_dictionary", JSONObject().put("action", "list")))
+            assertFalse(McpCommandExecutor.isMutatingToolCall("manage_speed_dial", JSONObject().put("action", "list")))
+            assertFalse(McpCommandExecutor.isMutatingToolCall("manage_scheduled_calls", JSONObject().put("action", "list")))
+            assertFalse(McpCommandExecutor.isMutatingToolCall("get_call_history", JSONObject().put("action", "ai_summaries")))
+            assertTrue(McpCommandExecutor.isMutatingToolCall("get_call_history", JSONObject().put("action", "dismiss_attention")))
+            assertTrue(McpCommandExecutor.isMutatingToolCall("manage_dictionary", JSONObject().put("action", "add")))
+
+            McpCommandExecutor.execute(
+                app,
+                "configure_call_shields",
+                JSONObject().put("silent_ai_calls", true),
+            )
+            assertEquals(1L, com.callpilot.phone.ai.mcp.McpSyncEvents.shieldsRevision.value)
+
+            McpCommandExecutor.execute(
+                app,
+                "manage_speed_dial",
+                JSONObject().put("action", "set").put("slot", 2).put("name", "Mom").put("phone_number", "+919811111111"),
+            )
+            assertEquals(1L, com.callpilot.phone.ai.mcp.McpSyncEvents.speedDialRevision.value)
+
+            McpCommandExecutor.execute(
+                app,
+                "manage_dictionary",
+                JSONObject().put("action", "add").put("words", JSONArray(listOf("Kulkarni"))),
+            )
+            assertEquals(1L, com.callpilot.phone.ai.mcp.McpSyncEvents.dictionaryRevision.value)
+
+            McpCommandExecutor.contactMutationOverride = { _, _ ->
+                com.callpilot.phone.ai.mcp.McpExecutionResult(ok = true)
+            }
+            McpCommandExecutor.execute(
+                app,
+                "manage_contact",
+                JSONObject().put("action", "set_starred").put("phone_number", "+919811111111").put("starred", true),
+            )
+            assertEquals(1L, com.callpilot.phone.ai.mcp.McpSyncEvents.contactsRevision.value)
+
+            // List action does not bump dictionary revision
+            McpCommandExecutor.execute(app, "manage_dictionary", JSONObject().put("action", "list"))
+            assertEquals(1L, com.callpilot.phone.ai.mcp.McpSyncEvents.dictionaryRevision.value)
+        } finally {
+            McpCommandExecutor.contactMutationOverride = prevMut
+            com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
+        }
+    }
 }

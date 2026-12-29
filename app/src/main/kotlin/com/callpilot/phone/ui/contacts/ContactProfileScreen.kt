@@ -18,7 +18,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.ai.AiVaultStore
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
+import com.callpilot.phone.ai.policy.PolicyTargetScope
 import com.callpilot.phone.ui.components.*
 import com.callpilot.phone.ui.main.AskAiToCallSheetContent
 import com.callpilot.phone.ui.theme.RelayTextTokens
@@ -49,8 +54,55 @@ internal fun ContactProfileScreen(
     onJarvisCall: (String, String?, String) -> Unit,
 ) {
     val context = LocalContext.current
+    val policyState by CallPolicyStore.state.collectAsStateWithLifecycle()
     val aliases by AiVaultStore.contactAliases.collectAsState()
+    LaunchedEffect(Unit) {
+        CallPolicyStore.ensureLoaded(context)
+    }
     val primary = profile.numbers.firstOrNull()?.number.orEmpty()
+    val phoneDigits = remember(profile.numbers) {
+        profile.numbers.map { CallPolicyStore.normalizeLast10(it.number) }.filter { it.isNotEmpty() }
+    }
+    val matchedMcpGroups = remember(policyState.groups, profile.name, phoneDigits) {
+        policyState.groups.filter { grp ->
+            PolicyEvaluator.matchesGroup(grp, "", profile.name) ||
+                phoneDigits.any { d -> PolicyEvaluator.matchesGroup(grp, d, profile.name) }
+        }
+    }
+    val matchedMcpGroupIds = remember(matchedMcpGroups) {
+        matchedMcpGroups.map { it.id }.toSet()
+    }
+    val displayGroups = remember(profile.groups, matchedMcpGroups) {
+        (profile.groups + matchedMcpGroups.map { it.name }).distinctBy { it.lowercase() }
+    }
+    val displayRules = remember(policyState.policies, matchedMcpGroupIds, profile.name, phoneDigits, profile.rules) {
+        val specificPolicy = policyState.policies
+            .filter { it.enabled }
+            .firstOrNull { pol ->
+                when (pol.matcher.target) {
+                    PolicyTargetScope.CONTACTS -> {
+                        val numHit = phoneDigits.any { d ->
+                            pol.matcher.contactNumbers.any { CallPolicyStore.normalizeLast10(it) == d }
+                        }
+                        val nameHit = pol.matcher.contactNames.any { it.equals(profile.name, ignoreCase = true) }
+                        numHit || nameHit
+                    }
+                    PolicyTargetScope.GROUP -> pol.matcher.groupId in matchedMcpGroupIds
+                    else -> false
+                }
+            }
+        if (specificPolicy != null) {
+            val shortAction = when (specificPolicy.routing.action) {
+                PolicyRoutingAction.SCREEN_WITH_AI -> "AI Screen"
+                PolicyRoutingAction.RING_DIRECTLY -> "Ring"
+                PolicyRoutingAction.SILENCE_RING -> "Silence"
+                PolicyRoutingAction.REJECT_CALL -> "Reject"
+            }
+            "MCP · ${specificPolicy.name} ($shortAction)"
+        } else {
+            profile.rules
+        }
+    }
     var selected by remember(profile.numbers) { mutableStateOf(primary) }
     var pickNumber by remember { mutableStateOf(false) }
     var callForMe by remember { mutableStateOf(false) }
@@ -78,7 +130,7 @@ internal fun ContactProfileScreen(
         }
         RelayAvatar(profile.photo, profile.name, size = 90.dp, borderColor = Color.White)
         Text(profile.name, style = RelayTextTokens.displayLgMobile, textAlign = TextAlign.Center)
-        if (profile.groups.isNotEmpty()) Text(profile.groups.joinToString(" · "),
+        if (displayGroups.isNotEmpty()) Text(displayGroups.joinToString(" · "),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = RelayTextTokens.bodyLg)
         if (primary.isNotBlank()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -98,13 +150,13 @@ internal fun ContactProfileScreen(
             }
             PilotHeading("Jarvis")
             PilotGroup {
-                PilotRow("Caller rules", Icons.Outlined.Tune, profile.rules) { act(ProfileAction.RULES) }
+                PilotRow("Caller rules", Icons.Outlined.Tune, displayRules) { act(ProfileAction.RULES) }
                 PilotRow("Nickname", Icons.Outlined.Badge, alias?.alias ?: "Add", divider = false) { nicknameOpen = true }
             }
         }
         PilotHeading("Personalise")
         PilotGroup {
-            PilotRow("Groups", Icons.Outlined.Group, profile.groups.joinToString().ifBlank { "Add" }) { act(ProfileAction.GROUPS) }
+            PilotRow("Groups", Icons.Outlined.Group, displayGroups.joinToString().ifBlank { "Add" }) { act(ProfileAction.GROUPS) }
             PilotRow("Call wallpaper", Icons.Outlined.Image, profile.wallpaper) { act(ProfileAction.WALLPAPER) }
             PilotRow("Ringtone", Icons.Outlined.MusicNote, profile.ringtone, divider = false) { act(ProfileAction.RINGTONE) }
         }

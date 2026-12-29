@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { BridgeDispatchInput } from "./bridge-do.js";
 import {
   CallPolicyInputSchema,
+  ContactFieldSchema,
   InitializeCallPilotInputSchema,
   IsoTimestampSchema,
   PhoneNumberSchema,
@@ -36,7 +37,7 @@ OPERATING RULES (FOLLOW STRICTLY):
 1. ZERO HARDCODED MODES OR GROUPS: CallPilot starts completely blank (normal phone dialer). When the user wants a full initial setup (or invokes setup_callpilot), inspect get_status and search_contacts, collaborate with the user on their Voice Identity, global_never_share safety locks, Contact Groups, named Modes/Policies, and Unknown-Caller policy, then call initialize_callpilot ONCE with the complete compiled blueprint. If the user asks directly for a single targeted rule, mode, shield, or dialer action on a blank phone, you can execute it directly with upsert_policy / the specific tool (upsert_policy automatically marks CallPilot initialized).
 2. COMPILE STRUCTURED POLICIES — NEVER DUMP VAGUE TEXT: Always use typed CallPolicy objects with exact routing actions (RING_DIRECTLY | SILENCE_RING | REJECT_CALL | SCREEN_WITH_AI), repeat_caller_bypass, handoff lock (NEVER | EMERGENCY_ONLY | TOPICS_ONLY | ALWAYS), max_call_duration_sec (default 300s = 5 min with polite wrap-up), approved_facts, forbidden_topics, required_slots, and IF/THEN dialogue branches. Keep spoken directives short (1-2 natural spoken sentences, no markdown or emojis).
 3. DYNAMIC NAME GROUPS: When the user defines a group by contact naming patterns (e.g. "contacts ending with Mam or Sir are faculties", "anyone starting with Dr."), ALWAYS populate name_suffixes / name_prefixes / name_contains on PolicyContactGroup (e.g. name_suffixes: ["mam", "ma'am", "madam", "sir"]) instead of dumping static lists — Kotlin evaluates these dynamically on word boundaries for ALL existing AND future contacts!
-4. RESOLVE BEFORE ACTING: Never invent phone numbers. Whenever the user mentions ANY person, contact, nickname, or named caller (including spam contacts like "Spam Loan Agent") for calling, scheduling, blocking/unblocking (configure_call_shields), speed dial, starring, aliasing, or creating a contact rule, ALWAYS call search_contacts first! If 2+ contacts match, ask the user which one before placing a call, blocking, or creating a contact rule.
+4. RESOLVE BEFORE ACTING: Never invent phone numbers. Whenever the user mentions ANY person, contact, nickname, or named caller (including spam contacts like "Spam Loan Agent") for calling, scheduling, blocking/unblocking (configure_call_shields), speed dial, starring, aliasing, or creating a contact rule, ALWAYS call search_contacts first! Use list_contacts with requested fields (e.g. fields: ["name"] or ["name", "phone_number", "groups"]) when reviewing the full address book or organizing groups. If 2+ contacts match, ask the user which one before placing a call, blocking, or creating a contact rule.
 5. DETECT CONFLICTS FIRST: Before adding a new mode or timed rule when online, call list_policies to inspect existing rules and resolve overlaps cleanly.
 6. USE REAL CLOCK: get_status returns server_now_ist and phone_now_ist — always compute exact ISO-8601 IST timestamps (+05:30).
 7. OFFLINE WRITES STILL QUEUE & REPORT DELIVERY HONESTLY: Every phone tool returns delivery_status and a visual timeline. If a read tool (get_status, list_policies, search_contacts) returns FAILED_PHONE_OFFLINE, DO NOT give up on write requests! Still call the write tool(s) (upsert_policy, activate_policy, configure_call_shields, manage_scheduled_calls, etc.) — Cloudflare automatically queues them for 24h (QUEUED_PHONE_OFFLINE + queue_id) to auto-apply on reconnect or during the next incoming call ring. Only live reads and place_call_now require the phone to be online. NEVER tell the user a mode/rule is live if delivery_status is QUEUED_PHONE_OFFLINE or FAILED_*; always show the queue_id and offer discard_pending_queue.`;
@@ -589,6 +590,60 @@ export function createCallPilotMcpServer(bridge: BridgeTransport): McpServer {
         args,
         is_write: false,
         summary: `Search contacts '${args.query || "frequent"}'`,
+      }),
+  );
+
+  server.registerTool(
+    "list_contacts",
+    {
+      title: "List All Phone Contacts (Field-Filtered)",
+      description:
+        "Lists all contacts live from the phone (never stored in cloud), returning ONLY the fields requested in 'fields' to stay fast and token-efficient. Supports optional filtering by starred_only or group_id, and optional offset/limit pagination (omit limit to return all contacts).",
+      inputSchema: {
+        fields: z
+          .array(ContactFieldSchema)
+          .min(1)
+          .max(10)
+          .default(["name", "phone_number"])
+          .describe("Contact fields to include for each contact (e.g. ['name'], ['name', 'phone_number', 'groups'])."),
+        starred_only: z
+          .boolean()
+          .default(false)
+          .describe("If true, return only starred/favourite contacts."),
+        group_id: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe("Optional MCP group ID or name to filter contacts by."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe("Optional zero-based offset for pagination."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(5000)
+          .optional()
+          .describe("Optional max contacts to return; omit to return all contacts."),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args, extra) =>
+      runPhoneRpc(bridge, extra as ProgressExtra, "List Contacts", {
+        tool: "list_contacts",
+        args,
+        is_write: false,
+        summary: `List contacts (${args.fields.join(",")})`,
       }),
   );
 

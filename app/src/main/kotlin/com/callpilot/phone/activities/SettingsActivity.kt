@@ -17,7 +17,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.callpilot.phone.ai.mcp.McpSyncEvents
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import com.callpilot.phone.R
 import com.callpilot.phone.ai.AiCallSessionManager
 import com.callpilot.phone.ai.AiSettingsStore
@@ -168,6 +174,16 @@ class SettingsActivity : SimpleActivity() {
         )
         savedInstanceState?.getStringArrayList(KEY_IGNORED_EXPORT_SOURCES)?.let { saved ->
             ignoredExportContactSources = HashSet(saved)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    McpSyncEvents.shieldsRevision.drop(1).collect { rebuildSnapshot() }
+                }
+                launch {
+                    AiSettingsStore.settings.drop(1).collect { rebuildSnapshot() }
+                }
+            }
         }
         setContent {
             RelayTheme {

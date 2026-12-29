@@ -78,6 +78,12 @@ import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.GroupCallAction
 import com.callpilot.phone.ai.GroupLanguage
 import com.callpilot.phone.ai.ReplyLength
+import com.callpilot.phone.ai.policy.CallPolicy
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyContactGroup
+import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
+import com.callpilot.phone.ai.policy.PolicyTargetScope
 import com.callpilot.phone.ui.ai.StudioFieldLabel
 import com.callpilot.phone.ui.ai.StudioSelectableChip
 import com.callpilot.phone.ui.ai.StudioTextField
@@ -98,6 +104,21 @@ import com.callpilot.phone.ui.theme.RelayTextTokens
 import com.callpilot.phone.ui.theme.RelayTheme
 import org.fossify.commons.models.contacts.Contact
 
+private sealed class ContactsGroupEntry {
+    abstract val key: String
+    abstract val name: String
+
+    data class McpGroup(val group: PolicyContactGroup) : ContactsGroupEntry() {
+        override val key: String = "mcp_${group.id}"
+        override val name: String = group.name
+    }
+
+    data class LegacyGroup(val group: AiCallerGroup) : ContactsGroupEntry() {
+        override val key: String = "legacy_${group.id}"
+        override val name: String = group.name
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(
@@ -112,10 +133,12 @@ fun ContactsScreen(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
+    val policyState by CallPolicyStore.state.collectAsStateWithLifecycle()
     val callerGroups by AiVaultStore.callerGroups.collectAsStateWithLifecycle()
     val personas by AiVaultStore.personas.collectAsStateWithLifecycle()
     val aiSettings by AiSettingsStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
+        CallPolicyStore.ensureLoaded(context)
         AiVaultStore.ensureLoaded(context)
         AiSettingsStore.ensureLoaded(context)
     }
@@ -123,31 +146,62 @@ fun ContactsScreen(
     var selectedGroupName by remember { mutableStateOf<String?>(null) }
     var editingGroup by remember { mutableStateOf<AiCallerGroup?>(null) }
 
-    val selectedGroup = remember(callerGroups, selectedGroupName) {
-        callerGroups.firstOrNull { it.name.equals(selectedGroupName, ignoreCase = true) }
+    val mcpGroupNamesLower = remember(policyState.groups) {
+        policyState.groups.map { it.name.trim().lowercase() }.toSet()
+    }
+    val unifiedGroups = remember(policyState.groups, callerGroups, mcpGroupNamesLower) {
+        buildList<ContactsGroupEntry> {
+            policyState.groups.forEach { add(ContactsGroupEntry.McpGroup(it)) }
+            callerGroups.forEach { legacy ->
+                if (legacy.name.trim().lowercase() !in mcpGroupNamesLower) {
+                    add(ContactsGroupEntry.LegacyGroup(legacy))
+                }
+            }
+        }
+    }
+    val selectedGroup = remember(unifiedGroups, selectedGroupName) {
+        unifiedGroups.firstOrNull { it.name.equals(selectedGroupName, ignoreCase = true) }
     }
 
-    val contactGroupLabels = remember(uiState.filteredContacts, callerGroups) {
+    val contactGroupLabels = remember(uiState.filteredContacts, unifiedGroups) {
         val map = HashMap<Int, List<String>>()
         for (item in uiState.filteredContacts) {
             val phoneDigits = item.contact.phoneNumbers.map {
-                it.normalizedNumber.ifBlank { it.value }.filter(Char::isDigit).takeLast(10)
+                CallPolicyStore.normalizeLast10(it.normalizedNumber.ifBlank { it.value })
             }.filter { it.length >= 6 }
             val androidGroupNames = item.contact.groups.map { it.title.trim().lowercase() }.toSet()
-            val matched = callerGroups.filter { grp ->
-                if (grp.isBuiltInUnknown) {
-                    false
-                } else {
-                    val titleMatch = grp.name.trim().lowercase() in androidGroupNames
-                    val nameMatch = grp.memberNames.any { it.equals(item.displayName, ignoreCase = true) }
-                    val phoneMatch = phoneDigits.any { pd ->
-                        grp.memberPhones.any { gp -> gp.filter(Char::isDigit).takeLast(10) == pd }
-                    }
-                    titleMatch || nameMatch || phoneMatch
+            val matched = LinkedHashSet<String>()
+            val matchedLower = HashSet<String>()
+            fun addUnique(label: String) {
+                val key = label.trim().lowercase()
+                if (key.isNotEmpty() && matchedLower.add(key)) {
+                    matched.add(label)
                 }
-            }.map { it.name }
+            }
+            for (entry in unifiedGroups) {
+                when (entry) {
+                    is ContactsGroupEntry.McpGroup -> {
+                        val grp = entry.group
+                        val titleMatch = grp.name.trim().lowercase() in androidGroupNames
+                        val ruleMatch = PolicyEvaluator.matchesGroup(grp, "", item.displayName) ||
+                            phoneDigits.any { pd -> PolicyEvaluator.matchesGroup(grp, pd, item.displayName) }
+                        if (titleMatch || ruleMatch) addUnique(grp.name)
+                    }
+                    is ContactsGroupEntry.LegacyGroup -> {
+                        val grp = entry.group
+                        if (!grp.isBuiltInUnknown) {
+                            val titleMatch = grp.name.trim().lowercase() in androidGroupNames
+                            val nameMatch = grp.memberNames.any { it.equals(item.displayName, ignoreCase = true) }
+                            val phoneMatch = phoneDigits.any { pd ->
+                                grp.memberPhones.any { gp -> CallPolicyStore.normalizeLast10(gp) == pd }
+                            }
+                            if (titleMatch || nameMatch || phoneMatch) addUnique(grp.name)
+                        }
+                    }
+                }
+            }
             if (matched.isNotEmpty()) {
-                map[item.contact.rawId] = matched
+                map[item.contact.rawId] = matched.toList()
             }
         }
         map
@@ -156,7 +210,7 @@ fun ContactsScreen(
     val displayedContacts = remember(uiState.filteredContacts, selectedGroup, contactGroupLabels) {
         when {
             selectedGroup == null -> uiState.filteredContacts
-            selectedGroup.isBuiltInUnknown -> emptyList()
+            selectedGroup is ContactsGroupEntry.LegacyGroup && selectedGroup.group.isBuiltInUnknown -> emptyList()
             else -> uiState.filteredContacts.filter { item ->
                 contactGroupLabels[item.contact.rawId]?.any {
                     it.equals(selectedGroup.name, ignoreCase = true)
@@ -172,11 +226,24 @@ fun ContactsScreen(
                 selectedGroupName = null
                 groupsOpen = false
             }
-            callerGroups.forEach { group ->
-                val count = contactGroupLabels.values.count { names -> names.any { it.equals(group.name, true) } }
-                PilotRow(group.name, Icons.Outlined.Group, if (group.isBuiltInUnknown) null else count.toString(),
-                    selected = group.id == selectedGroup?.id, divider = group != callerGroups.last()) {
-                    selectedGroupName = group.name
+            unifiedGroups.forEach { entry ->
+                val isUnknown = entry is ContactsGroupEntry.LegacyGroup && entry.group.isBuiltInUnknown
+                val count = contactGroupLabels.values.count { names -> names.any { it.equals(entry.name, true) } }
+                val detail = if (entry is ContactsGroupEntry.McpGroup) {
+                    val rules = buildMcpGroupRuleSummary(entry.group)
+                    rules.ifBlank { "Synced via MCP" }
+                } else {
+                    null
+                }
+                PilotRow(
+                    title = entry.name,
+                    icon = Icons.Outlined.Group,
+                    value = if (isUnknown) null else count.toString(),
+                    detail = detail,
+                    selected = entry.key == selectedGroup?.key,
+                    divider = entry != unifiedGroups.last(),
+                ) {
+                    selectedGroupName = entry.name
                     groupsOpen = false
                 }
             }
@@ -244,22 +311,71 @@ fun ContactsScreen(
             item("directory") {
                 PilotHeading(selectedGroup?.name ?: "All contacts", "Groups") { groupsOpen = true }
             }
-            // Inline Group AI Policy Card when a group chip is selected
-            selectedGroup?.let { group ->
-                item(key = "group_policy_${group.id}") {
-                    val assignedPersonaName = group.assignedPersonaId?.let { pid ->
-                        personas.firstOrNull { it.id == pid || it.name.equals(pid, ignoreCase = true) }?.name
+            if (policyState.groups.isNotEmpty()) {
+                item(key = "mcp_group_chips") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = selectedGroup == null,
+                            onClick = { selectedGroupName = null },
+                            label = { Text("All") },
+                        )
+                        policyState.groups.forEach { group ->
+                            val count = contactGroupLabels.values.count { names ->
+                                names.any { it.equals(group.name, ignoreCase = true) }
+                            }
+                            FilterChip(
+                                selected = selectedGroup is ContactsGroupEntry.McpGroup &&
+                                    selectedGroup.group.id == group.id,
+                                onClick = { selectedGroupName = group.name },
+                                label = { Text("${group.name} · $count") },
+                            )
+                        }
                     }
-                    GroupAiPolicyCard(
-                        group = group,
-                        assignedPersonaName = assignedPersonaName,
-                        onEditRule = { editingGroup = group },
-                    )
                 }
+            }
+            // Inline Group AI Policy Card when a group chip is selected
+            when (val activeEntry = selectedGroup) {
+                is ContactsGroupEntry.McpGroup -> {
+                    item(key = "mcp_group_policy_${activeEntry.group.id}") {
+                        val memberCount = contactGroupLabels.values.count { names ->
+                            names.any { it.equals(activeEntry.group.name, ignoreCase = true) }
+                        }
+                        val linkedPolicies = policyState.policies.filter {
+                            it.matcher.target == PolicyTargetScope.GROUP &&
+                                it.matcher.groupId == activeEntry.group.id
+                        }
+                        McpGroupSummaryCard(
+                            group = activeEntry.group,
+                            memberCount = memberCount,
+                            linkedPolicies = linkedPolicies,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                is ContactsGroupEntry.LegacyGroup -> {
+                    val group = activeEntry.group
+                    item(key = "group_policy_${group.id}") {
+                        val assignedPersonaName = group.assignedPersonaId?.let { pid ->
+                            personas.firstOrNull { it.id == pid || it.name.equals(pid, ignoreCase = true) }?.name
+                        }
+                        GroupAiPolicyCard(
+                            group = group,
+                            assignedPersonaName = assignedPersonaName,
+                            onEditRule = { editingGroup = group },
+                        )
+                    }
+                }
+                null -> Unit
             }
 
             when {
-                selectedGroup?.isBuiltInUnknown == true -> {
+                selectedGroup is ContactsGroupEntry.LegacyGroup && selectedGroup.group.isBuiltInUnknown -> {
                     item(key = "contacts_unknown_info") {
                         ContactsEmptyCard(
                             title = "Applies to all unsaved callers",
@@ -381,6 +497,105 @@ fun ContactsScreen(
                 },
                 onDismiss = { editingGroup = null },
             )
+        }
+    }
+}
+
+private fun buildMcpGroupRuleSummary(group: PolicyContactGroup): String {
+    val parts = buildList {
+        if (group.namePrefixes.isNotEmpty()) add("Starts with: ${group.namePrefixes.joinToString(", ")}")
+        if (group.nameSuffixes.isNotEmpty()) add("Ends with: ${group.nameSuffixes.joinToString(", ")}")
+        if (group.nameContains.isNotEmpty()) add("Contains: ${group.nameContains.joinToString(", ")}")
+    }
+    return parts.joinToString(" · ")
+}
+
+@Composable
+private fun McpGroupSummaryCard(
+    group: PolicyContactGroup,
+    memberCount: Int,
+    linkedPolicies: List<CallPolicy>,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Group,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = group.name,
+                        style = RelayTextTokens.titleMd,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                PolicyChip("Synced via MCP")
+            }
+            Text(
+                text = "$memberCount contacts matched",
+                style = RelayTextTokens.bodySm,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val hasChips = group.namePrefixes.isNotEmpty() ||
+                group.nameSuffixes.isNotEmpty() ||
+                group.nameContains.isNotEmpty() ||
+                linkedPolicies.isNotEmpty()
+            if (hasChips) {
+                RelayFlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 6.dp,
+                ) {
+                    if (group.namePrefixes.isNotEmpty()) {
+                        PolicyChip("Starts with: ${group.namePrefixes.joinToString(", ")}")
+                    }
+                    if (group.nameSuffixes.isNotEmpty()) {
+                        PolicyChip("Ends with: ${group.nameSuffixes.joinToString(", ")}")
+                    }
+                    if (group.nameContains.isNotEmpty()) {
+                        PolicyChip("Contains: ${group.nameContains.joinToString(", ")}")
+                    }
+                    linkedPolicies.forEach { pol ->
+                        val actionLabel = when (pol.routing.action) {
+                            PolicyRoutingAction.SCREEN_WITH_AI -> "AI Screen"
+                            PolicyRoutingAction.RING_DIRECTLY -> "Ring"
+                            PolicyRoutingAction.SILENCE_RING -> "Silence"
+                            PolicyRoutingAction.REJECT_CALL -> "Reject"
+                        }
+                        PolicyChip("${pol.name}: $actionLabel")
+                    }
+                }
+            }
+            if (group.notes.isNotBlank()) {
+                Text(
+                    text = group.notes,
+                    style = RelayTextTokens.bodySm,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

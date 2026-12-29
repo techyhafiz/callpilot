@@ -1,5 +1,6 @@
 package com.callpilot.phone.ui.main
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -27,12 +28,15 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.callpilot.phone.R
+import com.callpilot.phone.activities.AiDictionaryActivity
 import com.callpilot.phone.ai.AiCallRecord
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
@@ -72,12 +77,18 @@ import com.callpilot.phone.ai.bridge.BridgeHealth
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.bridge.health
 import com.callpilot.phone.ai.mcp.McpCloudConfigStore
+import com.callpilot.phone.ai.mcp.McpCommandExecutor
+import com.callpilot.phone.ai.mcp.McpSyncEvents
 import com.callpilot.phone.ai.policy.CallPolicy
 import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyContactGroup
 import com.callpilot.phone.ai.policy.PolicyEvaluator
 import com.callpilot.phone.ai.policy.PolicyKind
 import com.callpilot.phone.ai.policy.PolicyRoutingAction
+import com.callpilot.phone.ai.policy.PolicyTargetScope
+import com.callpilot.phone.ai.policy.VoiceIdentity
 import com.callpilot.phone.extensions.config
+import com.callpilot.phone.extensions.getNameToDisplay
 import com.callpilot.phone.ui.ai.AiCallDetailSheetContent
 import com.callpilot.phone.ui.ai.CallBridgeAndKeySheetContent
 import com.callpilot.phone.ui.ai.McpCloudLinkSheetContent
@@ -92,6 +103,7 @@ import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayTextTokens
 import com.callpilot.phone.ui.theme.RelayTheme
 import com.callpilot.phone.widgets.CallPilotWidgetUpdater
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import org.fossify.commons.extensions.baseConfig
 
@@ -143,6 +155,7 @@ fun AssistantScreen(
     val context = LocalContext.current
     val policyState by CallPolicyStore.state.collectAsStateWithLifecycle()
     val mcpState by McpCloudConfigStore.state.collectAsStateWithLifecycle()
+    val shieldsRev by McpSyncEvents.shieldsRevision.collectAsStateWithLifecycle()
     val aiSettings by AiSettingsStore.settings.collectAsStateWithLifecycle()
     val bridgeState by PhonexaAdbBridgeManager.state.collectAsStateWithLifecycle()
     val scheduledCalls by AiVaultStore.scheduledCalls.collectAsStateWithLifecycle()
@@ -158,13 +171,15 @@ fun AssistantScreen(
 
     var handleUnknownCalls by remember { mutableStateOf(context.config.jarvisAutoAnswerUnknownCalls) }
     var silentAiCalls by remember { mutableStateOf(context.config.silentAiCallsByDefault) }
-    LaunchedEffect(policyState.updatedAtMs, mcpState.lastSyncMs) {
+    LaunchedEffect(policyState.updatedAtMs, mcpState.lastSyncMs, shieldsRev) {
         handleUnknownCalls = context.config.jarvisAutoAnswerUnknownCalls
         silentAiCalls = context.config.silentAiCallsByDefault
     }
     var showMcpLinkSheet by remember { mutableStateOf(false) }
     var showBridgeKeySheet by remember { mutableStateOf(false) }
     var showSetupWizardSheet by remember { mutableStateOf(false) }
+    var showVoiceIdentitySheet by remember { mutableStateOf(false) }
+    var inspectingGroup by remember { mutableStateOf<PolicyContactGroup?>(null) }
     var inspectingPolicy by remember { mutableStateOf<CallPolicy?>(null) }
     var inspectingCallRecord by remember { mutableStateOf<AiCallRecord?>(null) }
 
@@ -188,7 +203,20 @@ fun AssistantScreen(
         }
     }
 
-    val nowMs = System.currentTimeMillis()
+    var expiryTick by remember { mutableLongStateOf(0L) }
+    val nowMs = remember(policyState.updatedAtMs, expiryTick) { System.currentTimeMillis() }
+    LaunchedEffect(policyState.policies, expiryTick) {
+        val currentNow = System.currentTimeMillis()
+        val nextBoundaryMs = policyState.policies
+            .filter { it.enabled && it.active }
+            .flatMap { listOfNotNull(it.matcher.startsAtMs, it.matcher.expiresAtMs) }
+            .filter { it > currentNow }
+            .minOrNull()
+        if (nextBoundaryMs != null) {
+            delay((nextBoundaryMs - currentNow).coerceAtLeast(250L) + 250L)
+            expiryTick++
+        }
+    }
     val modePolicies = policyState.policies.filter { it.kind == PolicyKind.MODE }
     val activeModePolicy = modePolicies.firstOrNull { PolicyEvaluator.isPolicyActiveNow(it, nowMs) }
     val otherPolicies = policyState.policies.filter { it.kind != PolicyKind.MODE }
@@ -424,6 +452,77 @@ fun AssistantScreen(
             }
         }
 
+        // 4B. Synced Profile & Dictionary (visible once initialized or dictionary populated)
+        if (policyState.initialized || aiSettings.dictionaryEntries.isNotEmpty()) {
+            item("synced_profile") {
+                val langLabel = identity.defaultLanguage.lowercase().replaceFirstChar { it.uppercase() }
+                val dictPreview = aiSettings.dictionaryEntries.take(4).joinToString(", ") { it.word }
+                    .ifBlank { "Add names & terms via MCP or tap to view" }
+                PilotHeading("Synced Profile")
+                PilotGroup {
+                    PilotRow(
+                        title = "Voice & Identity",
+                        icon = Icons.Outlined.GraphicEq,
+                        value = "${identity.defaultVoice} · ${identity.defaultTone}",
+                        detail = "For ${identity.ownerName} · $langLabel · ${identity.globalNeverShare.size} safety locks",
+                        divider = true,
+                    ) { showVoiceIdentitySheet = true }
+                    PilotRow(
+                        title = "AI Dictionary",
+                        icon = Icons.Outlined.Translate,
+                        value = "${aiSettings.dictionaryEntries.size} saved",
+                        detail = dictPreview,
+                        divider = false,
+                    ) { context.startActivity(Intent(context, AiDictionaryActivity::class.java)) }
+                }
+            }
+        }
+
+        // 4C. Synced Contact Groups (from MCP Compiled Policy Engine)
+        if (policyState.groups.isNotEmpty()) {
+            item("synced_contact_groups") {
+                PilotHeading("Contact Groups (${policyState.groups.size})", "Contacts") {
+                    onOpenContactsTab()
+                }
+                PilotGroup {
+                    policyState.groups.forEachIndexed { idx, group ->
+                        val matchedCount = if (uiState.contacts.isNotEmpty()) {
+                            uiState.contacts.count { c ->
+                                val name = c.getNameToDisplay(context)
+                                val digits = c.phoneNumbers.map { CallPolicyStore.normalizeLast10(it.value) }.filter { it.isNotEmpty() }
+                                PolicyEvaluator.matchesGroup(group, "", name) ||
+                                    digits.any { d -> PolicyEvaluator.matchesGroup(group, d, name) }
+                            }
+                        } else {
+                            maxOf(group.memberNumbers.size, group.memberNames.size)
+                        }
+                        val patternParts = buildList {
+                            if (group.namePrefixes.isNotEmpty()) add("starts with ${group.namePrefixes.joinToString(", ")}")
+                            if (group.nameSuffixes.isNotEmpty()) add("ends with ${group.nameSuffixes.joinToString(", ")}")
+                            if (group.nameContains.isNotEmpty()) add("contains ${group.nameContains.joinToString(", ")}")
+                        }
+                        val detailText = when {
+                            patternParts.isNotEmpty() -> patternParts.joinToString(" · ")
+                            group.memberNames.isNotEmpty() -> {
+                                val head = group.memberNames.take(3).joinToString(", ")
+                                val extra = group.memberNames.size - 3
+                                if (extra > 0) "$head +$extra" else head
+                            }
+                            group.notes.isNotBlank() -> group.notes
+                            else -> "Managed via MCP"
+                        }
+                        PilotRow(
+                            title = group.name,
+                            icon = Icons.Outlined.Group,
+                            value = "$matchedCount contacts",
+                            detail = detailText,
+                            divider = idx < policyState.groups.lastIndex,
+                        ) { inspectingGroup = group }
+                    }
+                }
+            }
+        }
+
         // 5. Read-only rules & policies (managed via MCP)
         if (otherPolicies.isNotEmpty() || modePolicies.isNotEmpty()) {
             item("compiled_policies") {
@@ -544,7 +643,57 @@ fun AssistantScreen(
         }
     }
 
+    if (showVoiceIdentitySheet) {
+        RelayModalBottomSheet(
+            onDismissRequest = { showVoiceIdentitySheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ReadOnlyVoiceIdentitySheet(
+                identity = identity,
+                onDismiss = { showVoiceIdentitySheet = false },
+            )
+        }
+    }
+
+    inspectingGroup?.let { grp ->
+        val matchedLabels = if (uiState.contacts.isNotEmpty()) {
+            uiState.contacts.mapNotNull { c ->
+                val name = c.getNameToDisplay(context)
+                val phone = c.phoneNumbers.firstOrNull()?.value.orEmpty()
+                val digits = c.phoneNumbers.map { CallPolicyStore.normalizeLast10(it.value) }.filter { it.isNotEmpty() }
+                val hit = PolicyEvaluator.matchesGroup(grp, "", name) ||
+                    digits.any { d -> PolicyEvaluator.matchesGroup(grp, d, name) }
+                if (hit) (if (phone.isNotBlank()) "$name ($phone)" else name) else null
+            }
+        } else {
+            grp.memberNames.ifEmpty { grp.memberNumbers }
+        }
+        val linkedPolicies = policyState.policies.filter {
+            it.matcher.target == PolicyTargetScope.GROUP && it.matcher.groupId == grp.id
+        }
+        RelayModalBottomSheet(
+            onDismissRequest = { inspectingGroup = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ReadOnlyGroupDetailSheet(
+                group = grp,
+                matchedLabels = matchedLabels,
+                linkedPolicies = linkedPolicies,
+                onOpenContactsTab = {
+                    inspectingGroup = null
+                    onOpenContactsTab()
+                },
+                onDismiss = { inspectingGroup = null },
+            )
+        }
+    }
+
     inspectingPolicy?.let { pol ->
+        val targetGroupName = pol.matcher.groupId?.let { gid ->
+            policyState.groups.firstOrNull { it.id == gid }?.name
+        }
         RelayModalBottomSheet(
             onDismissRequest = { inspectingPolicy = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -553,6 +702,7 @@ fun AssistantScreen(
             ReadOnlyPolicyDetailSheet(
                 policy = pol,
                 globalNeverShare = identity.globalNeverShare,
+                targetGroupName = targetGroupName,
                 onDismiss = { inspectingPolicy = null },
             )
         }
@@ -701,9 +851,106 @@ private fun ScheduledCallStatusRow(
 }
 
 @Composable
+private fun ReadOnlyVoiceIdentitySheet(
+    identity: VoiceIdentity,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Voice & Identity", style = RelayTextTokens.headlineMd)
+        Text(
+            text = "Managed via MCP · Applies to all AI-handled calls",
+            style = RelayTextTokens.bodySm,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text("Owner: ${identity.ownerName}", style = RelayTextTokens.bodyMd)
+        Text("Assistant: ${identity.assistantName}", style = RelayTextTokens.bodyMd)
+        Text("Voice: ${identity.defaultVoice} · Tone: ${identity.defaultTone}", style = RelayTextTokens.bodyMd)
+        Text(
+            text = "Language: ${identity.defaultLanguage} · Length: ${identity.replyLength} · Disclosure: ${identity.disclosureMode}",
+            style = RelayTextTokens.bodyMd,
+        )
+        if (identity.baseStyleNotes.isNotBlank()) {
+            Text("Base Style Notes", style = RelayTextTokens.titleMd)
+            Text(identity.baseStyleNotes, style = RelayTextTokens.bodySm)
+        }
+        if (identity.globalNeverShare.isNotEmpty()) {
+            Text("Global Safety Locks (Never Share)", style = RelayTextTokens.titleMd)
+            Text(identity.globalNeverShare.joinToString(", "), style = RelayTextTokens.bodySm)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    }
+}
+
+@Composable
+private fun ReadOnlyGroupDetailSheet(
+    group: PolicyContactGroup,
+    matchedLabels: List<String>,
+    linkedPolicies: List<CallPolicy>,
+    onOpenContactsTab: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(group.name, style = RelayTextTokens.headlineMd)
+        Text(
+            text = "Synced via MCP · ${matchedLabels.size} matched contacts",
+            style = RelayTextTokens.bodySm,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (group.namePrefixes.isNotEmpty()) {
+            Text("Starts with: ${group.namePrefixes.joinToString(", ")}", style = RelayTextTokens.bodySm)
+        }
+        if (group.nameSuffixes.isNotEmpty()) {
+            Text("Ends with: ${group.nameSuffixes.joinToString(", ")}", style = RelayTextTokens.bodySm)
+        }
+        if (group.nameContains.isNotEmpty()) {
+            Text("Contains: ${group.nameContains.joinToString(", ")}", style = RelayTextTokens.bodySm)
+        }
+        if (group.notes.isNotBlank()) {
+            Text("Notes: ${group.notes}", style = RelayTextTokens.bodySm)
+        }
+        if (linkedPolicies.isNotEmpty()) {
+            Text("Linked Policies", style = RelayTextTokens.titleMd)
+            linkedPolicies.forEach { p ->
+                Text("• ${p.name} (${p.routing.action.name})", style = RelayTextTokens.bodySm)
+            }
+        }
+        if (matchedLabels.isNotEmpty()) {
+            Text("Members (${matchedLabels.size})", style = RelayTextTokens.titleMd)
+            matchedLabels.take(25).forEach { label ->
+                Text("• $label", style = RelayTextTokens.bodySm)
+            }
+            if (matchedLabels.size > 25) {
+                Text("…and ${matchedLabels.size - 25} more", style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onOpenContactsTab) { Text("View in Contacts") }
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    }
+}
+
+@Composable
 private fun ReadOnlyPolicyDetailSheet(
     policy: CallPolicy,
     globalNeverShare: List<String>,
+    targetGroupName: String? = null,
     onDismiss: () -> Unit,
 ) {
     Column(
@@ -720,6 +967,12 @@ private fun ReadOnlyPolicyDetailSheet(
             style = RelayTextTokens.bodySm,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (policy.matcher.target == PolicyTargetScope.GROUP && !targetGroupName.isNullOrBlank()) {
+            Text("Target Group: $targetGroupName", style = RelayTextTokens.bodyMd)
+        }
+        policy.matcher.expiresAtMs?.let { exp ->
+            Text("Expires: ${McpCommandExecutor.formatIsoIst(exp)}", style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(
             text = "Routing: ${policy.routing.action.name} · Delay ${policy.routing.answerDelaySec}s · Max ${policy.routing.maxCallDurationSec}s · Handoff ${policy.handoff.mode.name}",
             style = RelayTextTokens.bodyMd,

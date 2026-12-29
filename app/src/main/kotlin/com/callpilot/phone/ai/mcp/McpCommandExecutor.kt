@@ -63,7 +63,26 @@ data class DeviceContactEntry(
     val name: String,
     val phoneNumber: String,
     val starred: Boolean = false,
+    val allNumbers: List<String> = listOf(phoneNumber).filter { it.isNotBlank() },
+    val androidGroups: List<String> = emptyList(),
+    val email: String = "",
+    val company: String = "",
+    val notes: String = "",
 )
+
+private val ALLOWED_CONTACT_FIELDS = setOf(
+    "name",
+    "phone_number",
+    "all_numbers",
+    "starred",
+    "groups",
+    "alias",
+    "contact_id",
+    "email",
+    "company",
+    "notes",
+)
+private val DEFAULT_CONTACT_FIELDS = listOf("name", "phone_number")
 
 data class McpExecutionResult(
     val ok: Boolean,
@@ -112,7 +131,7 @@ object McpCommandExecutor {
                 skippedExpired = true,
             )
         }
-        val isWriteTool = tool != "get_status" && tool != "list_policies" && tool != "search_contacts"
+        val isWriteTool = isMutatingToolCall(tool, args)
         if (isWriteTool && McpCloudConfigStore.hasExecutedCommand(appCtx, commandId)) {
             return McpExecutionResult(
                 ok = true,
@@ -123,8 +142,17 @@ object McpCommandExecutor {
         val result = dispatchTool(appCtx, tool, args, nowMs)
         if (result.ok && isWriteTool) {
             McpCloudConfigStore.markCommandExecuted(appCtx, commandId)
+            runCatching { CallPilotWidgetUpdater.refreshAll(appCtx) }
         }
         return result
+    }
+
+    internal fun isMutatingToolCall(tool: String, args: JSONObject): Boolean = when (tool) {
+        "get_status", "list_policies", "search_contacts", "list_contacts" -> false
+        "get_call_history" -> args.optString("action", "ai_summaries") == "dismiss_attention"
+        "manage_contact_groups", "manage_dictionary", "manage_speed_dial", "manage_scheduled_calls" ->
+            args.optString("action", "list") != "list"
+        else -> true
     }
 
     private fun dispatchTool(
@@ -143,6 +171,7 @@ object McpCommandExecutor {
         "configure_voice_identity" -> handleVoiceIdentity(ctx, args)
         "manage_dictionary" -> handleDictionary(ctx, args)
         "search_contacts" -> handleSearchContacts(ctx, args)
+        "list_contacts" -> handleListContacts(ctx, args)
         "manage_contact" -> handleManageContact(ctx, args)
         "manage_speed_dial" -> handleSpeedDial(ctx, args)
         "configure_call_shields" -> handleCallShields(ctx, args)
@@ -207,6 +236,7 @@ object McpCommandExecutor {
                 }
             }
             AiSettingsStore.addDictionaryWords(ctx, entries)
+            McpSyncEvents.notifyDictionaryChanged(ctx)
         }
 
         val updated = CallPolicyStore.initializeAtomic(
@@ -357,11 +387,17 @@ object McpCommandExecutor {
                 }
             }
             AiSettingsStore.addDictionaryWords(ctx, entries)
+            if (entries.isNotEmpty()) McpSyncEvents.notifyDictionaryChanged(ctx)
         } else if (action == "remove" && wordsArr != null) {
+            var removedAny = false
             for (i in 0 until wordsArr.length()) {
                 val w = wordsArr.optString(i, "").trim()
-                if (w.isNotEmpty()) AiSettingsStore.removeDictionaryWord(ctx, w)
+                if (w.isNotEmpty()) {
+                    AiSettingsStore.removeDictionaryWord(ctx, w)
+                    removedAny = true
+                }
             }
+            if (removedAny) McpSyncEvents.notifyDictionaryChanged(ctx)
         }
         val snap = AiSettingsStore.ensureLoaded(ctx)
         val outArr = JSONArray()
@@ -431,6 +467,130 @@ object McpCommandExecutor {
         )
     }
 
+    private fun handleListContacts(ctx: Context, args: JSONObject): McpExecutionResult {
+        val rawFields = args.optJSONArray("fields")
+        val fields = buildList {
+            if (rawFields != null) {
+                for (i in 0 until rawFields.length()) {
+                    val f = rawFields.optString(i, "").trim().lowercase()
+                    if (f in ALLOWED_CONTACT_FIELDS && !contains(f)) add(f)
+                }
+            }
+        }.ifEmpty { DEFAULT_CONTACT_FIELDS }
+        val fieldSet = fields.toSet()
+
+        val starredOnly = args.optBoolean("starred_only", false)
+        val groupFilter = args.optString("group_id", "").trim()
+        val offset = args.optInt("offset", 0).coerceAtLeast(0)
+        val limit = if (args.has("limit") && !args.isNull("limit")) {
+            args.optInt("limit", 0).takeIf { it > 0 }
+        } else {
+            null
+        }
+
+        val needGroups = "groups" in fieldSet || groupFilter.isNotEmpty()
+        val policyState = if (needGroups) CallPolicyStore.ensureLoaded(ctx) else null
+        val aliasByDigits = if ("alias" in fieldSet) {
+            AiVaultStore.ensureLoaded(ctx)
+            AiVaultStore.contactAliases.value
+                .associateBy { CallPolicyStore.normalizeLast10(it.phoneNumber) }
+                .mapValues { it.value.alias }
+        } else {
+            emptyMap()
+        }
+
+        val allContacts = loadDeviceContactsSafe(ctx, requestedFields = fieldSet)
+        val targetMcpGroup = if (groupFilter.isNotEmpty() && policyState != null) {
+            policyState.groups.firstOrNull {
+                it.id.equals(groupFilter, ignoreCase = true) ||
+                    it.name.equals(groupFilter, ignoreCase = true)
+            }
+        } else {
+            null
+        }
+
+        fun resolveGroupsFor(c: DeviceContactEntry): List<String> {
+            val out = LinkedHashSet<String>()
+            val digitsList = (c.allNumbers.ifEmpty { listOf(c.phoneNumber) })
+                .map { CallPolicyStore.normalizeLast10(it) }
+                .filter { it.isNotEmpty() }
+            c.androidGroups.forEach { if (it.isNotBlank()) out.add(it) }
+            policyState?.groups?.forEach { g ->
+                val matches = if (digitsList.isEmpty()) {
+                    PolicyEvaluator.matchesGroup(g, "", c.name)
+                } else {
+                    digitsList.any { d -> PolicyEvaluator.matchesGroup(g, d, c.name) }
+                }
+                if (matches) out.add(g.name)
+            }
+            return out.toList()
+        }
+
+        val filtered = allContacts
+            .asSequence()
+            .filter { !starredOnly || it.starred }
+            .filter { c ->
+                if (groupFilter.isEmpty()) {
+                    true
+                } else if (targetMcpGroup != null) {
+                    val digitsList = (c.allNumbers.ifEmpty { listOf(c.phoneNumber) })
+                        .map { CallPolicyStore.normalizeLast10(it) }
+                        .filter { it.isNotEmpty() }
+                    val mcpHit = if (digitsList.isEmpty()) {
+                        PolicyEvaluator.matchesGroup(targetMcpGroup, "", c.name)
+                    } else {
+                        digitsList.any { d -> PolicyEvaluator.matchesGroup(targetMcpGroup, d, c.name) }
+                    }
+                    mcpHit || c.androidGroups.any {
+                        it.equals(groupFilter, ignoreCase = true) || it.equals(targetMcpGroup.name, ignoreCase = true)
+                    }
+                } else {
+                    c.androidGroups.any { it.equals(groupFilter, ignoreCase = true) }
+                }
+            }
+            .sortedWith(compareByDescending<DeviceContactEntry> { it.starred }.thenBy { it.name.lowercase() })
+            .toList()
+
+        val sliced = when {
+            offset >= filtered.size -> emptyList()
+            limit == null -> filtered.subList(offset, filtered.size)
+            else -> filtered.subList(offset, (offset + limit).coerceAtMost(filtered.size))
+        }
+
+        val outArr = JSONArray()
+        sliced.forEach { c ->
+            val obj = JSONObject()
+            val primaryDigits = CallPolicyStore.normalizeLast10(c.phoneNumber)
+            val resolvedGroups = if ("groups" in fieldSet) resolveGroupsFor(c) else emptyList()
+            fields.forEach { f ->
+                when (f) {
+                    "name" -> obj.put("name", c.name)
+                    "phone_number" -> obj.put("phone_number", c.phoneNumber)
+                    "all_numbers" -> obj.put("all_numbers", JSONArray(c.allNumbers.ifEmpty { listOfNotNull(c.phoneNumber.takeIf { it.isNotBlank() }) }))
+                    "starred" -> obj.put("starred", c.starred)
+                    "groups" -> obj.put("groups", JSONArray(resolvedGroups))
+                    "alias" -> obj.put("alias", aliasByDigits[primaryDigits] ?: JSONObject.NULL)
+                    "contact_id" -> obj.put("contact_id", c.contactId)
+                    "email" -> obj.put("email", c.email)
+                    "company" -> obj.put("company", c.company)
+                    "notes" -> obj.put("notes", c.notes)
+                }
+            }
+            outArr.put(obj)
+        }
+
+        return McpExecutionResult(
+            ok = true,
+            data = JSONObject()
+                .put("total_contacts", filtered.size)
+                .put("returned_count", sliced.size)
+                .put("offset", offset)
+                .put("has_more", offset + sliced.size < filtered.size)
+                .put("fields", JSONArray(fields))
+                .put("contacts", outArr),
+        )
+    }
+
     private fun handleManageContact(ctx: Context, args: JSONObject): McpExecutionResult {
         return when (val action = args.optString("action", "")) {
             "set_alias" -> {
@@ -451,7 +611,10 @@ object McpCommandExecutor {
                 McpExecutionResult(ok = true, data = JSONObject().put("deleted", match != null))
             }
             "set_starred" -> {
-                contactMutationOverride?.invoke("set_starred", args)?.let { return it }
+                contactMutationOverride?.invoke("set_starred", args)?.let {
+                    if (it.ok) McpSyncEvents.notifyContactsChanged(ctx)
+                    return it
+                }
                 val phone = args.optString("phone_number", "").trim()
                 val starred = args.optBoolean("starred", true)
                 val targetDigits = CallPolicyStore.normalizeLast10(phone)
@@ -459,10 +622,14 @@ object McpCommandExecutor {
                     CallPolicyStore.normalizeLast10(it.phoneNumber) == targetDigits
                 } ?: return McpExecutionResult(ok = false, error = "Contact not found for number $phone.")
                 val ok = JarvisAgentTools.setContactStarredNow(ctx, contact.contactId, starred)
+                if (ok) McpSyncEvents.notifyContactsChanged(ctx, contact.contactId)
                 McpExecutionResult(ok = ok, data = JSONObject().put("starred", starred), error = if (ok) null else "WRITE_CONTACTS permission denied.")
             }
             "create_or_update" -> {
-                contactMutationOverride?.invoke("create_or_update", args)?.let { return it }
+                contactMutationOverride?.invoke("create_or_update", args)?.let {
+                    if (it.ok) McpSyncEvents.notifyContactsChanged(ctx)
+                    return it
+                }
                 createOrUpdateContact(
                     ctx,
                     args.optString("name", "").trim(),
@@ -478,6 +645,86 @@ object McpCommandExecutor {
             PackageManager.PERMISSION_GRANTED
         if (!granted) {
             return McpExecutionResult(ok = false, error = "WRITE_CONTACTS permission not granted on phone.")
+        }
+        val targetDigits = CallPolicyStore.normalizeLast10(phone)
+        val existing = if (targetDigits.isNotEmpty()) {
+            loadDeviceContactsSafe(ctx).firstOrNull { c ->
+                c.contactId > 0L && (
+                    CallPolicyStore.normalizeLast10(c.phoneNumber) == targetDigits ||
+                        c.allNumbers.any { CallPolicyStore.normalizeLast10(it) == targetDigits }
+                    )
+            }
+        } else {
+            null
+        }
+        if (existing != null && name.isNotBlank()) {
+            return runCatching {
+                val ops = arrayListOf<ContentProviderOperation>()
+                var updatedAny = false
+                ctx.contentResolver.query(
+                    ContactsContract.Data.CONTENT_URI,
+                    arrayOf(ContactsContract.Data._ID),
+                    "${ContactsContract.Data.CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
+                    arrayOf(
+                        existing.contactId.toString(),
+                        ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+                    ),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        updatedAny = true
+                        val dataId = cursor.getLong(0)
+                        ops.add(
+                            ContentProviderOperation.newUpdate(
+                                android.content.ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, dataId),
+                            )
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME, name)
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.FAMILY_NAME, "")
+                                .build(),
+                        )
+                    }
+                }
+                if (!updatedAny) {
+                    var rawId = -1L
+                    ctx.contentResolver.query(
+                        ContactsContract.RawContacts.CONTENT_URI,
+                        arrayOf(ContactsContract.RawContacts._ID),
+                        "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
+                        arrayOf(existing.contactId.toString()),
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) rawId = cursor.getLong(0)
+                    }
+                    if (rawId > 0L) {
+                        ops.add(
+                            ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                                .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                                .withValue(
+                                    ContactsContract.Data.MIMETYPE,
+                                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+                                )
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                                .withValue(ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME, name)
+                                .build(),
+                        )
+                    }
+                }
+                if (ops.isNotEmpty()) {
+                    ctx.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                }
+                McpSyncEvents.notifyContactsChanged(ctx, existing.contactId)
+                McpExecutionResult(
+                    ok = true,
+                    data = JSONObject()
+                        .put("name", name)
+                        .put("phone_number", phone)
+                        .put("updated_existing", true)
+                        .put("contact_id", existing.contactId),
+                )
+            }.getOrElse { e ->
+                McpExecutionResult(ok = false, error = e.message ?: "Failed to update contact.")
+            }
         }
         val ops = arrayListOf(
             ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
@@ -507,7 +754,14 @@ object McpCommandExecutor {
         )
         return runCatching {
             ctx.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-            McpExecutionResult(ok = true, data = JSONObject().put("name", name).put("phone_number", phone))
+            McpSyncEvents.notifyContactsChanged(ctx)
+            McpExecutionResult(
+                ok = true,
+                data = JSONObject()
+                    .put("name", name)
+                    .put("phone_number", phone)
+                    .put("updated_existing", false),
+            )
         }.getOrElse { e ->
             McpExecutionResult(ok = false, error = e.message ?: "Failed to insert contact.")
         }
@@ -520,8 +774,10 @@ object McpCommandExecutor {
             val phone = args.optString("phone_number", "").trim()
             val name = args.optString("name", "").trim().ifEmpty { phone }
             JarvisAgentTools.setSpeedDialSlot(ctx, slot, name, phone)
+            McpSyncEvents.notifySpeedDialChanged()
         } else if (action == "clear") {
             JarvisAgentTools.setSpeedDialSlot(ctx, args.optInt("slot", 0), "", "")
+            McpSyncEvents.notifySpeedDialChanged()
         }
         val slots = JSONArray()
         ctx.config.getSpeedDialValues().filter { it.id in 2..9 }.forEach { sd ->
@@ -580,7 +836,7 @@ object McpCommandExecutor {
                 }
             }
         }
-        runCatching { CallPilotWidgetUpdater.refreshAll(ctx) }
+        McpSyncEvents.notifyShieldsChanged(ctx, invalidateCallLog = blockAction != "none")
         return McpExecutionResult(
             ok = true,
             data = JSONObject()
@@ -847,12 +1103,16 @@ object McpCommandExecutor {
         }
     }
 
-    private fun loadDeviceContactsSafe(ctx: Context): List<DeviceContactEntry> {
+    private fun loadDeviceContactsSafe(
+        ctx: Context,
+        requestedFields: Set<String> = emptySet(),
+    ): List<DeviceContactEntry> {
         contactsOverrideProvider?.let { return it(ctx) }
         val cached = runCatching { ContactsCache.getCachedContacts() }.getOrDefault(emptyList())
         if (cached.isNotEmpty()) {
             return cached.mapNotNull { c ->
-                val phone = c.phoneNumbers.firstOrNull()?.value?.trim().orEmpty()
+                val numbers = c.phoneNumbers.map { it.value.trim() }.filter { it.isNotEmpty() }.distinct()
+                val phone = numbers.firstOrNull().orEmpty()
                 if (phone.isEmpty()) {
                     null
                 } else {
@@ -861,6 +1121,11 @@ object McpCommandExecutor {
                         name = c.getNameToDisplay(ctx).ifBlank { phone },
                         phoneNumber = phone,
                         starred = c.starred == 1,
+                        allNumbers = numbers,
+                        androidGroups = c.groups.map { it.title.trim() }.filter { it.isNotEmpty() },
+                        email = c.emails.firstOrNull()?.value.orEmpty(),
+                        company = c.organization.company,
+                        notes = c.notes,
                     )
                 }
             }
@@ -869,17 +1134,33 @@ object McpCommandExecutor {
         val hasPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
         if (!hasPerm) return emptyList()
-        return queryContactsContractDirect(ctx)
+        return queryContactsContractDirect(ctx, requestedFields)
     }
 
-    private fun queryContactsContractDirect(ctx: Context): List<DeviceContactEntry> {
+    private fun queryContactsContractDirect(
+        ctx: Context,
+        requestedFields: Set<String> = emptySet(),
+    ): List<DeviceContactEntry> {
+        data class MutableContact(
+            val contactId: Long,
+            val name: String,
+            val primaryPhone: String,
+            val starred: Boolean,
+            val numbers: LinkedHashSet<String> = linkedSetOf(),
+            val groups: LinkedHashSet<String> = linkedSetOf(),
+            var email: String = "",
+            var company: String = "",
+            var notes: String = "",
+        )
+
+        val byId = linkedMapOf<Long, MutableContact>()
+        val seenByDigits = HashSet<String>()
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.STARRED,
         )
-        val byDigits = linkedMapOf<String, DeviceContactEntry>()
         runCatching {
             ctx.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -895,20 +1176,123 @@ object McpCommandExecutor {
                 while (cursor.moveToNext()) {
                     val number = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
                     val key = CallPolicyStore.normalizeLast10(number)
-                    if (key.isEmpty() || byDigits.containsKey(key)) continue
+                    if (key.isEmpty()) continue
                     val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
+                    val existing = byId[id]
+                    if (existing != null) {
+                        if (existing.numbers.none { CallPolicyStore.normalizeLast10(it) == key }) {
+                            existing.numbers.add(number)
+                        }
+                        continue
+                    }
+                    if (!seenByDigits.add(key) && id <= 0L) continue
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                     val starred = starIdx >= 0 && cursor.getInt(starIdx) == 1
-                    byDigits[key] = DeviceContactEntry(
+                    byId[id] = MutableContact(
                         contactId = id,
                         name = name.ifBlank { number },
-                        phoneNumber = number,
+                        primaryPhone = number,
                         starred = starred,
+                        numbers = linkedSetOf(number),
                     )
                 }
             }
         }
-        return byDigits.values.toList()
+
+        val needEmail = "email" in requestedFields
+        val needCompany = "company" in requestedFields
+        val needNotes = "notes" in requestedFields
+        val needGroups = "groups" in requestedFields
+        if (byId.isNotEmpty() && (needEmail || needCompany || needNotes || needGroups)) {
+            val groupTitleById = if (needGroups) {
+                HashMap<Long, String>().also { map ->
+                    runCatching {
+                        ctx.contentResolver.query(
+                            ContactsContract.Groups.CONTENT_URI,
+                            arrayOf(
+                                ContactsContract.Groups._ID,
+                                ContactsContract.Groups.TITLE,
+                                ContactsContract.Groups.SYSTEM_ID,
+                                ContactsContract.Groups.AUTO_ADD,
+                                ContactsContract.Groups.FAVORITES,
+                            ),
+                            "${ContactsContract.Groups.DELETED} = 0",
+                            null,
+                            null,
+                        )?.use { gc ->
+                            while (gc.moveToNext()) {
+                                val gid = gc.getLong(0)
+                                val title = gc.getString(1)?.trim().orEmpty()
+                                val sysId = gc.getString(2)
+                                val autoAdd = gc.getInt(3)
+                                val fav = gc.getInt(4)
+                                if (gid > 0L && !com.callpilot.phone.helpers.ContactCategoryHelper.isSystemInternalGroup(title, sysId, autoAdd, fav)) {
+                                    map[gid] = title
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            val mimeTypes = buildList {
+                if (needEmail) add(ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                if (needCompany) add(ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE)
+                if (needNotes) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
+                if (needGroups && groupTitleById.isNotEmpty()) {
+                    add(ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE)
+                }
+            }
+            if (mimeTypes.isNotEmpty()) {
+                val placeholders = mimeTypes.joinToString(",") { "?" }
+                runCatching {
+                    ctx.contentResolver.query(
+                        ContactsContract.Data.CONTENT_URI,
+                        arrayOf(
+                            ContactsContract.Data.CONTACT_ID,
+                            ContactsContract.Data.MIMETYPE,
+                            ContactsContract.Data.DATA1,
+                        ),
+                        "${ContactsContract.Data.MIMETYPE} IN ($placeholders)",
+                        mimeTypes.toTypedArray(),
+                        null,
+                    )?.use { dc ->
+                        while (dc.moveToNext()) {
+                            val cid = dc.getLong(0)
+                            val entry = byId[cid] ?: continue
+                            val mime = dc.getString(1).orEmpty()
+                            val val1 = dc.getString(2)?.trim().orEmpty()
+                            if (val1.isEmpty()) continue
+                            when (mime) {
+                                ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
+                                    if (entry.email.isEmpty()) entry.email = val1
+                                ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
+                                    if (entry.company.isEmpty()) entry.company = val1
+                                ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
+                                    if (entry.notes.isEmpty()) entry.notes = val1
+                                ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE ->
+                                    val1.toLongOrNull()?.let { gid -> groupTitleById[gid]?.let { entry.groups.add(it) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return byId.values.map {
+            DeviceContactEntry(
+                contactId = it.contactId,
+                name = it.name,
+                phoneNumber = it.primaryPhone,
+                starred = it.starred,
+                allNumbers = it.numbers.toList(),
+                androidGroups = it.groups.toList(),
+                email = it.email,
+                company = it.company,
+                notes = it.notes,
+            )
+        }
     }
 
     private fun isDefaultDialer(ctx: Context): Boolean {

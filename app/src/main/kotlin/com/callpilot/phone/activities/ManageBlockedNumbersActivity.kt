@@ -5,6 +5,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.callpilot.phone.ai.mcp.McpSyncEvents
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import com.callpilot.phone.ui.settings.BlockedCaller
 import com.callpilot.phone.ui.settings.BlockedCallersPage
 import com.callpilot.phone.ui.settings.CallFilter
@@ -27,6 +33,14 @@ class ManageBlockedNumbersActivity : SimpleActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                McpSyncEvents.shieldsRevision.drop(1).collect {
+                    readFilters()
+                    updateBlockedNumbers()
+                }
+            }
+        }
         setContent {
             RelayTheme {
                 BlockedCallersPage(

@@ -287,8 +287,10 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
       expect(names).toContain("upsert_policy");
       expect(names).toContain("list_pending_queue");
       expect(names).toContain("discard_pending_queue");
+      expect(names).toContain("search_contacts");
+      expect(names).toContain("list_contacts");
       expect(names).toContain("place_call_now");
-      expect(names.length).toBe(18);
+      expect(names.length).toBe(19);
     }
 
     // 3. Invalid phone number / past expiry rejected BEFORE waking phone
@@ -406,6 +408,63 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
       });
       const progressMsgs = statusRes.messages.filter((m) => m.method === "notifications/progress");
       expect(progressMsgs.length).toBeGreaterThanOrEqual(2);
+    }
+
+    // 6. list_contacts passes fields/filters/pagination with is_write=false and rejects invalid fields
+    {
+      const captured: Array<{ tool: string; args: Record<string, unknown>; is_write: boolean }> = [];
+      const mockBridge: BridgeTransport = {
+        dispatch: async (input) => {
+          captured.push({ tool: input.tool, args: input.args, is_write: input.is_write });
+          return {
+            delivery_status: "CONFIRMED_ON_PHONE",
+            command_id: "cmd_lc_1",
+            sent_at_ms: Date.now(),
+            sent_at_ist: "2026-12-30T00:35:00+05:30",
+            round_trip_ms: 42,
+            data: { total_contacts: 1, returned_count: 1, offset: 0, has_more: false, fields: ["name"], contacts: [{ name: "Mom" }] },
+            timeline: ["[✓] Confirmed"],
+          };
+        },
+        listQueue: async () => [],
+        discardQueue: async () => ({ discarded: 0, remaining: 0 }),
+        getBridgeInfo: async () => ({ paired: true, has_fcm_token: true, device_name: "RMX3870", last_seen_ist: null, pending_queue_count: 0 }),
+      };
+
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      const server = createCallPilotMcpServer(mockBridge);
+      await server.connect(transport);
+      const okList = await mcpPost(transport, {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "list_contacts",
+          arguments: { fields: ["name", "groups"], starred_only: true, group_id: "family", offset: 1, limit: 10 },
+        },
+      });
+      expect((okList.messages[0] as { result: { isError?: boolean } }).result.isError).toBe(false);
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toEqual({
+        tool: "list_contacts",
+        args: { fields: ["name", "groups"], starred_only: true, group_id: "family", offset: 1, limit: 10 },
+        is_write: false,
+      });
+
+      const badTransport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      const badServer = createCallPilotMcpServer(mockBridge);
+      await badServer.connect(badTransport);
+      const badList = await mcpPost(badTransport, {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: {
+          name: "list_contacts",
+          arguments: { fields: ["invalid_secret_field"] },
+        },
+      });
+      expect((badList.messages[0] as { result: { isError?: boolean } }).result.isError).toBe(true);
+      expect(captured).toHaveLength(1);
     }
   });
 

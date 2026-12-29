@@ -36,6 +36,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.callpilot.phone.ai.mcp.McpSyncEvents
+import com.callpilot.phone.ai.policy.CallPolicyStore
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import java.io.File
@@ -203,6 +210,16 @@ class ContactDetailsActivity : SimpleActivity() {
         }
 
         setupContactEditorComposeView()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                McpSyncEvents.contactsRevision.drop(1).collect {
+                    if (editorState == null && aiPersonaProfileState == null && contactId != -1L) {
+                        loadContactData()
+                    }
+                }
+            }
+        }
 
         if (needsAsyncResolution) {
             binding.progressIndicator.beVisible()
@@ -598,7 +615,8 @@ class ContactDetailsActivity : SimpleActivity() {
                     accountType = loadedAccType,
                     customSaved = config.customContactCategories,
                 ).also { (avail, sel) ->
-                    loadedAvailCategories = avail
+                    val mcpGroupTitles = CallPolicyStore.ensureLoaded(applicationContext).groups.map { it.name }
+                    loadedAvailCategories = ContactCategoryHelper.mergeCategoryOptions(avail, mcpGroupTitles.toSet(), sel)
                     loadedSelCategories = sel
                 }
 
@@ -1104,16 +1122,22 @@ class ContactDetailsActivity : SimpleActivity() {
                     AccountUtils.indexOfAccount(availableAccounts, initialAccountName, initialAccountType)
                 }
                 val resolvedAcc = availableAccounts.getOrNull(initialAccountIndex)
+                val mcpGroupTitles = CallPolicyStore.ensureLoaded(applicationContext).groups.map { it.name }
                 val (availCats, selCats) = if (contactId == -1L) {
-                    ContactCategoryHelper.loadAvailableAndSelectedCategories(
+                    val base = ContactCategoryHelper.loadAvailableAndSelectedCategories(
                         context = this,
                         contactId = -1L,
                         accountName = resolvedAcc?.name,
                         accountType = resolvedAcc?.type,
                         customSaved = config.customContactCategories,
-                    ).first to emptyList()
+                    ).first
+                    ContactCategoryHelper.mergeCategoryOptions(base, mcpGroupTitles.toSet(), emptyList()) to emptyList()
                 } else {
-                    contactAvailableCategories to contactSelectedCategories
+                    ContactCategoryHelper.mergeCategoryOptions(
+                        contactAvailableCategories,
+                        mcpGroupTitles.toSet(),
+                        contactSelectedCategories,
+                    ) to contactSelectedCategories
                 }
 
                 val initialPhones = phoneNumbersList.mapIndexed { idx, p ->

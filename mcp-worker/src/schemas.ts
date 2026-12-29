@@ -44,6 +44,19 @@ export const PhoneNumberSchema = z
     return digits.length >= 6 && digits.length <= 16 && /^[+\d\s\-()]+$/.test(val);
   }, "Must be a valid phone number containing 6-16 digits (resolve names via search_contacts first).");
 
+export const ContactFieldSchema = z.enum([
+  "name",
+  "phone_number",
+  "all_numbers",
+  "starred",
+  "groups",
+  "alias",
+  "contact_id",
+  "email",
+  "company",
+  "notes",
+]);
+
 export const IsoTimestampSchema = z
   .string()
   .trim()

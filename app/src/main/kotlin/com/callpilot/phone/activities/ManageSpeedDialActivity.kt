@@ -6,7 +6,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.callpilot.phone.ai.mcp.McpSyncEvents
 import com.callpilot.phone.dialogs.SelectContactDialog
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.extensions.getNameToDisplay
 import com.callpilot.phone.helpers.ContactsCache
@@ -29,6 +35,13 @@ class ManageSpeedDialActivity : SimpleActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         shortcuts = config.getSpeedDialValues().sortedBy { it.id }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                McpSyncEvents.speedDialRevision.drop(1).collect {
+                    shortcuts = config.getSpeedDialValues().sortedBy { it.id }
+                }
+            }
+        }
         setContent {
             RelayTheme {
                 SpeedDialPage(
@@ -41,6 +54,11 @@ class ManageSpeedDialActivity : SimpleActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        shortcuts = config.getSpeedDialValues().sortedBy { it.id }
     }
 
     private fun save(updated: List<SpeedDial>) {

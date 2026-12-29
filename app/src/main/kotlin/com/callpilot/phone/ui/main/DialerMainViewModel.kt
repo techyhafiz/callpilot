@@ -33,6 +33,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.baseConfig
@@ -214,6 +215,18 @@ class DialerMainViewModel(
         viewModelScope.launch {
             CallManager.callTrigger.collect {
                 refreshOngoingCallSummary()
+            }
+        }
+        viewModelScope.launch {
+            com.callpilot.phone.ai.mcp.McpSyncEvents.shieldsRevision.drop(1).collect {
+                val app = getApplication<Application>()
+                _uiState.update {
+                    it.copy(
+                        blockUnknownNumbers = app.baseConfig.blockUnknownNumbers,
+                        blockHiddenNumbers = app.baseConfig.blockHiddenNumbers,
+                        block140Telemarketers = app.config.block140Telemarketers,
+                    )
+                }
             }
         }
         loadCachedRecents()
