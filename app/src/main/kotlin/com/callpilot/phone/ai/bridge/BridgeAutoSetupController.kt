@@ -278,7 +278,7 @@ object BridgeAutoSetupController {
         if (!actionInFlight.compareAndSet(false, true)) return
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
-        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
+        Log.i("CallPilotBridge", "AutoSetup captured connect endpoint host=${endpoint.host} port=${endpoint.port}")
 
         _state.update {
             it.copy(
@@ -382,7 +382,6 @@ object BridgeAutoSetupController {
         devOptionsPollJob = null
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
-        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
         actionInFlight.set(false)
         forcePairingFallback = false
         PhonexaAdbBridgeManager.stopWatchers()
@@ -403,7 +402,6 @@ object BridgeAutoSetupController {
         devOptionsPollJob = null
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
-        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
         forcePairingFallback = false
         BridgeGuideOverlay.showOrUpdate(
             context = appCtx,
