@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 import com.callpilot.phone.R
@@ -120,6 +121,15 @@ class ActionInboxWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widget_inbox_count_badge,
                 if (totalCount == 0) "All clear" else "$totalCount pending",
+            )
+            views.setInt(
+                R.id.widget_inbox_count_badge,
+                "setBackgroundResource",
+                if (totalCount == 0) R.drawable.bg_widget_pill_success else R.drawable.bg_widget_action_pill,
+            )
+            views.setTextColor(
+                R.id.widget_inbox_count_badge,
+                Color.parseColor(if (totalCount == 0) "#14532D" else "#005B58"),
             )
             views.setViewVisibility(
                 R.id.widget_inbox_empty,

@@ -91,6 +91,7 @@ import com.callpilot.phone.ui.components.callPilotBackground
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayTextTokens
 import com.callpilot.phone.ui.theme.RelayTheme
+import com.callpilot.phone.widgets.CallPilotWidgetUpdater
 import kotlinx.coroutines.flow.StateFlow
 import org.fossify.commons.extensions.baseConfig
 
@@ -361,6 +362,7 @@ fun AssistantScreen(
                         if (enabled && context.baseConfig.blockUnknownNumbers) {
                             context.baseConfig.blockUnknownNumbers = false
                         }
+                        CallPilotWidgetUpdater.refreshAll(context)
                     },
                 )
                 HorizontalDivider(Modifier.padding(start = 52.dp))
@@ -372,6 +374,7 @@ fun AssistantScreen(
                     onCheckedChange = { enabled ->
                         silentAiCalls = enabled
                         context.config.silentAiCallsByDefault = enabled
+                        CallPilotWidgetUpdater.refreshAll(context)
                     },
                 )
             }

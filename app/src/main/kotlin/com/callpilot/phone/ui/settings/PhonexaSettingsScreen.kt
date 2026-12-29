@@ -451,7 +451,7 @@ fun PhonexaSettingsScreen(
                                 SettingsNavRow(
                                     icon = Icons.Outlined.Widgets,
                                     title = "Jarvis widget",
-                                    subtitle = "Switch modes & open Ask Jarvis / Self Call from your home screen",
+                                    subtitle = "Disable/enable CallPilot, switch MCP modes & toggle unknown/silent calls",
                                     onClick = onPinJarvisWidget,
                                 )
                                 SettingsDivider()

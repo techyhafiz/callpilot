@@ -425,6 +425,10 @@
             android:label="@string/widget_jarvis_control_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.callpilot.phone.widget.ACTION_TOGGLE_DISABLE" />
+                <action android:name="com.callpilot.phone.widget.ACTION_SELECT_POLICY_MODE" />
+                <action android:name="com.callpilot.phone.widget.ACTION_TOGGLE_UNKNOWN" />
+                <action android:name="com.callpilot.phone.widget.ACTION_TOGGLE_SILENT" />
                 <action android:name="com.callpilot.phone.widget.ACTION_SET_MODE" />
             </intent-filter>
             <meta-data
