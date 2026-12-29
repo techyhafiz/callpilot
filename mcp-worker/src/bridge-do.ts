@@ -61,12 +61,14 @@ export interface BridgeDispatchInput {
   sent_at_ms?: number;
   expires_at_ms?: number | null;
   timeout_ms?: number;
+  retry_after_ms?: number;
 }
 
 interface PendingRpcEntry {
   envelope: DeviceCommandEnvelope;
   resolve: (reply: DeviceReplyPayload) => void;
   timer: ReturnType<typeof setTimeout>;
+  retryTimer: ReturnType<typeof setTimeout> | null;
   createdAtMs: number;
 }
 
@@ -159,8 +161,11 @@ export class CallPilotBridgeEngine {
     };
   }
 
-  listPendingQueue(): PendingQueueItem[] {
+  listPendingQueue(touchDevice = false): PendingQueueItem[] {
     const nowMs = Date.now();
+    if (touchDevice) {
+      this.store.setMeta("last_seen_ms", String(nowMs));
+    }
     this.store.pruneExpiredQueueItems(nowMs);
     return this.store.listQueueItems(nowMs);
   }
@@ -195,6 +200,10 @@ export class CallPilotBridgeEngine {
       return { accepted: false };
     }
     clearTimeout(waiter.timer);
+    if (waiter.retryTimer) {
+      clearTimeout(waiter.retryTimer);
+      waiter.retryTimer = null;
+    }
     this.pendingRpc.delete(reply.req_id);
     waiter.resolve(reply);
     return { accepted: true };
@@ -220,7 +229,10 @@ export class CallPilotBridgeEngine {
     const reqId = randomId("req");
     const timeoutMs =
       input.timeout_ms ??
-      Math.max(2000, Math.min(25_000, Number(this.env.MCP_RPC_TIMEOUT_MS ?? "10000") || 10_000));
+      Math.max(2000, Math.min(28_000, Number(this.env.MCP_RPC_TIMEOUT_MS ?? "18000") || 18_000));
+    const retryDelayMs =
+      input.retry_after_ms ??
+      (timeoutMs >= 10_000 ? Math.min(7_000, Math.floor(timeoutMs * 0.45)) : 0);
     const queueTtlSec = Math.max(
       60,
       Number(this.env.OFFLINE_QUEUE_TTL_SECONDS ?? "86400") || 86_400,
@@ -287,6 +299,11 @@ export class CallPilotBridgeEngine {
     const startMs = Date.now();
     const replyPromise = new Promise<DeviceReplyPayload | null>((resolve) => {
       const timer = setTimeout(() => {
+        const entry = this.pendingRpc.get(reqId);
+        if (entry?.retryTimer) {
+          clearTimeout(entry.retryTimer);
+          entry.retryTimer = null;
+        }
         this.pendingRpc.delete(reqId);
         resolve(null);
       }, timeoutMs);
@@ -294,23 +311,31 @@ export class CallPilotBridgeEngine {
         envelope,
         resolve,
         timer,
+        retryTimer: null,
         createdAtMs: startMs,
       });
     });
 
-    // Live RPC push uses ttlSeconds = 0 so stale reads/RPCs never wake the phone hours later.
-    // Source: https://firebase.google.com/docs/cloud-messaging/concept-options#ttl
+    // Live RPC push uses ttlSeconds = 30 (not 0s!) so brief Doze / MCS socket reconnects do not
+    // immediately discard the message. Android drops any stale rpc older than 25s.
+    // Sources:
+    //   https://firebase.google.com/docs/cloud-messaging/concept-options#ttl
+    //   https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages#AndroidConfig
     const pushRes = await this.sendFcm(this.env, {
       fcmToken,
       data: fcmData,
       priority: "high",
-      ttlSeconds: 0,
+      ttlSeconds: 30,
     });
 
     if (!pushRes.ok) {
       const waiter = this.pendingRpc.get(reqId);
       if (waiter) {
         clearTimeout(waiter.timer);
+        if (waiter.retryTimer) {
+          clearTimeout(waiter.retryTimer);
+          waiter.retryTimer = null;
+        }
         this.pendingRpc.delete(reqId);
       }
       if (pushRes.unregistered) {
@@ -330,6 +355,34 @@ export class CallPilotBridgeEngine {
     }
 
     timeline.push(`[✓] Push sent to phone via FCM (${Date.now() - startMs} ms)`);
+    const activeWaiter = this.pendingRpc.get(reqId);
+    if (activeWaiter && retryDelayMs > 0 && retryDelayMs < timeoutMs) {
+      activeWaiter.retryTimer = setTimeout(() => {
+        const current = this.pendingRpc.get(reqId);
+        if (!current) return;
+        current.retryTimer = null;
+        void (async () => {
+          try {
+            const retryRes = await this.sendFcm(this.env, {
+              fcmToken,
+              data: fcmData,
+              priority: "high",
+              ttlSeconds: 20,
+            });
+            if (this.pendingRpc.has(reqId)) {
+              const sec = Math.max(1, Math.round(retryDelayMs / 1000));
+              if (retryRes.ok) {
+                timeline.push(`[↻] Retried FCM wake push after ${sec}s (awaiting phone reply)`);
+              } else {
+                timeline.push(`[!] Retry FCM wake push failed after ${sec}s: ${retryRes.error ?? "error"}`);
+              }
+            }
+          } catch {
+            // Best-effort retry; primary wait timer still resolves cleanly.
+          }
+        })();
+      }, retryDelayMs);
+    }
     const reply = await replyPromise;
     const roundTripMs = Date.now() - startMs;
 
@@ -624,7 +677,7 @@ export class CallPilotBridgeDO implements DurableObject {
       }
 
       if (request.method === "GET" && path === "/internal/device/pending") {
-        return Response.json({ items: this.engine.listPendingQueue() });
+        return Response.json({ items: this.engine.listPendingQueue(true) });
       }
 
       if (request.method === "POST" && path === "/internal/device/ack") {

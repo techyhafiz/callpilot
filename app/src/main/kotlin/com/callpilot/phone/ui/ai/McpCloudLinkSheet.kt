@@ -143,8 +143,13 @@ fun McpCloudLinkSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("MCP Endpoint (for ChatGPT / Meta Muse)", style = RelayTextTokens.labelSm)
+                        Text("MCP Endpoint (API Key Auth)", style = RelayTextTokens.labelSm)
                         Text("${mcpState.workerUrl}/mcp", style = RelayTextTokens.bodySm)
+                        Text(
+                            "API Key: your Admin Passphrase (Authorization: Bearer or X-API-Key)",
+                            style = RelayTextTokens.bodySm,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         if (mcpState.lastSyncMs > 0L) {
                             Text(
                                 "Last synced: ${McpCommandExecutor.formatIsoIst(mcpState.lastSyncMs)}",

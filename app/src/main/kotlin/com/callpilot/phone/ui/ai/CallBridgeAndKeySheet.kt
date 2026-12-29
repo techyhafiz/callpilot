@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,7 @@ import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.bridge.AutoSetupPhase
 import com.callpilot.phone.ai.bridge.BridgeAutoSetupController
 import com.callpilot.phone.ai.bridge.BridgeHealth
+import com.callpilot.phone.ai.bridge.BridgeStatus
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.bridge.health
 import com.callpilot.phone.ui.components.RelayAdaptiveButtonRow
@@ -83,6 +86,18 @@ fun CallBridgeAndKeySheetContent(
     var geminiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showKey by remember { mutableStateOf(false) }
     var keySaved by remember { mutableStateOf(false) }
+    var showManualPairing by remember { mutableStateOf(false) }
+    var manualPort by remember { mutableStateOf("") }
+    var userEditedPort by remember { mutableStateOf(false) }
+    var manualCode by remember { mutableStateOf("") }
+    var manualBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(bridgeState.pairingPort, userEditedPort) {
+        val discovered = bridgeState.pairingPort
+        if (!userEditedPort && discovered != null && discovered > 0) {
+            manualPort = discovered.toString()
+        }
+    }
 
     LaunchedEffect(Unit) {
         AiSettingsStore.ensureLoaded(context)
@@ -264,6 +279,96 @@ fun CallBridgeAndKeySheetContent(
                             granted = autoSetupState.hasAccessibility,
                             onClick = { BridgeAutoSetupController.openAccessibilitySettings(context) },
                         )
+                    }
+
+                    TextButton(
+                        onClick = {
+                            val next = !showManualPairing
+                            showManualPairing = next
+                            if (next &&
+                                bridgeState.status != BridgeStatus.SEARCHING_PAIRING &&
+                                bridgeState.status != BridgeStatus.PAIRING_PORT_FOUND
+                            ) {
+                                PhonexaAdbBridgeManager.startPairingWatcher(context)
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.Start),
+                    ) {
+                        Text(
+                            if (showManualPairing) "Hide manual pairing code" else "Manual pairing code (fallback)",
+                            style = RelayTextTokens.labelSm,
+                        )
+                    }
+
+                    if (showManualPairing) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = RelayTheme.colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = manualPort,
+                                        onValueChange = {
+                                            manualPort = it.filter { ch -> ch.isDigit() }.take(5)
+                                            userEditedPort = true
+                                        },
+                                        label = { Text("Port") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.weight(0.9f),
+                                    )
+                                    OutlinedTextField(
+                                        value = manualCode,
+                                        onValueChange = {
+                                            manualCode = it.filter { ch -> ch.isDigit() }.take(6)
+                                        },
+                                        label = { Text("6-digit Code") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.weight(1.1f),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            PhonexaAdbBridgeManager.startPairingWatcher(context)
+                                            PhonexaAdbBridgeManager.openWirelessDebuggingSettings(context)
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    ) { Text("Open Settings", maxLines = 1) }
+                                    Button(
+                                        enabled = !manualBusy && manualCode.length == 6,
+                                        onClick = {
+                                            manualBusy = true
+                                            val parsedPort = manualPort.toIntOrNull()
+                                            scope.launch {
+                                                PhonexaAdbBridgeManager.pairAndStartBridge(
+                                                    context = context,
+                                                    pairingCode = manualCode,
+                                                    explicitPort = parsedPort,
+                                                )
+                                                manualBusy = false
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1.2f).heightIn(min = 42.dp),
+                                    ) { Text(if (manualBusy) "Pairing..." else "Pair & Start", maxLines = 1) }
+                                }
+                            }
+                        }
                     }
                 }
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import com.callpilot.phone.R
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetAddress
@@ -78,6 +80,7 @@ val BridgeUiState.health: BridgeHealth
  * - Pairs & launches `PhonexaShellDaemon` directly out of Phonexa's own APK without any external Shizuku app.
  */
 object PhonexaAdbBridgeManager {
+    private const val TAG = "CallPilotBridge"
     private const val PREFS_NAME = "phonexa_bridge_prefs"
     private const val KEY_SECRET_TOKEN = "daemon_secret_token"
     private const val KEY_IS_PAIRED = "wireless_adb_paired"
@@ -215,6 +218,23 @@ object PhonexaAdbBridgeManager {
         }
     }
 
+    private fun describeThrowable(t: Throwable): String {
+        val root = generateSequence(t) { it.cause }.last()
+        val msg = root.message?.takeIf { it.isNotBlank() } ?: t.message?.takeIf { it.isNotBlank() }
+        return if (msg != null) "${root.javaClass.simpleName}: $msg" else root.javaClass.simpleName
+    }
+
+    /**
+     * Tracks live Wireless Debugging pairing & connect ports via mDNS without modifying UI phase
+     * or posting a notification — used alongside guided Accessibility Auto-Setup.
+     * Source: https://github.com/MuntashirAkon/libadb-android
+     */
+    fun startMdnsDiscoverySilently(context: Context) {
+        val appCtx = context.applicationContext
+        stopWatchers()
+        startMdnsListeners(appCtx, postNotifications = false)
+    }
+
     fun startPairingWatcher(context: Context) {
         val appCtx = context.applicationContext
         stopWatchers()
@@ -236,39 +256,50 @@ object PhonexaAdbBridgeManager {
             allowReply = false,
         )
 
+        startMdnsListeners(appCtx, postNotifications = true)
+    }
+
+    private fun startMdnsListeners(appCtx: Context, postNotifications: Boolean) {
         val mdns = AdbMdns(appCtx, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { hostAddress, port ->
             if (port > 0) {
                 val host = hostAddress?.hostAddress ?: "127.0.0.1"
-                _state.update {
-                    it.copy(
-                        status = BridgeStatus.PAIRING_PORT_FOUND,
+                Log.i(TAG, "mDNS pairing port discovered host=$host port=$port")
+                _state.update { cur ->
+                    cur.copy(
+                        status = if (postNotifications) BridgeStatus.PAIRING_PORT_FOUND else cur.status,
                         pairingHost = host,
                         pairingPort = port,
-                        statusDetail = "Pairing port found ($port) — enter the 6-digit code in the notification or below.",
-                        errorMessage = null,
+                        statusDetail = if (postNotifications) {
+                            "Pairing port found ($port) — enter the 6-digit code in the notification or below."
+                        } else {
+                            cur.statusDetail
+                        },
+                        errorMessage = if (postNotifications) null else cur.errorMessage,
                     )
                 }
-                postPairingNotification(
-                    context = appCtx,
-                    title = "Pairing Port Found ($port)",
-                    body = "Tap Reply below and enter the 6-digit pairing code.",
-                    host = host,
-                    port = port,
-                    allowReply = true,
-                )
+                if (postNotifications) {
+                    postPairingNotification(
+                        context = appCtx,
+                        title = "Pairing Port Found ($port)",
+                        body = "Tap Reply below and enter the 6-digit pairing code.",
+                        host = host,
+                        port = port,
+                        allowReply = true,
+                    )
+                }
             }
         }
         pairingMdns = mdns
-        runCatching { mdns.start() }
+        runCatching { mdns.start() }.onFailure { Log.w(TAG, "Failed starting pairing mDNS", it) }
 
-        // Also listen for normal TLS connect port simultaneously
         val connMdns = AdbMdns(appCtx, AdbMdns.SERVICE_TYPE_TLS_CONNECT) { _, port ->
             if (port > 0) {
+                Log.i(TAG, "mDNS connect port discovered port=$port")
                 _state.update { it.copy(connectPort = port) }
             }
         }
         connectMdns = connMdns
-        runCatching { connMdns.start() }
+        runCatching { connMdns.start() }.onFailure { Log.w(TAG, "Failed starting connect mDNS", it) }
     }
 
     fun stopWatchers() {
@@ -296,10 +327,12 @@ object PhonexaAdbBridgeManager {
             return@withContext false
         }
 
+        val liveMdnsHost = _state.value.pairingHost
+        val liveMdnsPort = _state.value.pairingPort
         val host = explicitHost?.takeIf { it.isNotBlank() }
-            ?: _state.value.pairingHost
+            ?: liveMdnsHost
             ?: "127.0.0.1"
-        val port = explicitPort ?: _state.value.pairingPort
+        val port = explicitPort ?: liveMdnsPort
         if (port == null || port <= 0) {
             _state.update {
                 it.copy(
@@ -318,22 +351,73 @@ object PhonexaAdbBridgeManager {
             )
         }
 
-        val paired = try {
-            val adb = PhonexaAdbConnectionManager.getInstance(appCtx)
-            adb.pair(host, port, cleanCode)
+        val attempts = buildList {
+            add(host to port)
+            if (host != "127.0.0.1") add("127.0.0.1" to port)
+            if (explicitPort != null && liveMdnsPort != null && liveMdnsPort > 0 && liveMdnsPort != explicitPort) {
+                val mdnsHost = liveMdnsHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+                add(mdnsHost to liveMdnsPort)
+                if (mdnsHost != "127.0.0.1") add("127.0.0.1" to liveMdnsPort)
+            }
+        }.distinct()
+
+        val adb = try {
+            PhonexaAdbConnectionManager.getInstance(appCtx)
         } catch (t: Throwable) {
+            val detail = describeThrowable(t)
+            Log.e(TAG, "stage=getInstance failed: $detail", t)
             _state.update {
                 it.copy(
                     status = BridgeStatus.ERROR,
-                    errorMessage = "Pairing failed: ${t.message ?: t.javaClass.simpleName}",
+                    errorMessage = "Pairing init failed: $detail",
+                )
+            }
+            return@withContext false
+        }
+
+        var paired = false
+        var lastError: Throwable? = null
+        var lastHost = host
+        var lastPort = port
+
+        for ((idx, target) in attempts.withIndex()) {
+            val (tryHost, tryPort) = target
+            lastHost = tryHost
+            lastPort = tryPort
+            Log.i(TAG, "stage=pair attempt=${idx + 1}/${attempts.size} host=$tryHost port=$tryPort")
+            try {
+                paired = adb.pair(tryHost, tryPort, cleanCode)
+                if (paired) {
+                    Log.i(TAG, "stage=pair succeeded on $tryHost:$tryPort")
+                    lastError = null
+                    break
+                } else {
+                    Log.w(TAG, "stage=pair returned false on $tryHost:$tryPort")
+                }
+            } catch (t: Throwable) {
+                lastError = t
+                Log.e(TAG, "stage=pair exception on $tryHost:$tryPort: ${describeThrowable(t)}", t)
+                // Only fall back to loopback / refreshed mDNS port on socket/connectivity errors.
+                if (t !is IOException) {
+                    break
+                }
+            }
+        }
+
+        if (lastError != null) {
+            val detail = describeThrowable(lastError)
+            _state.update {
+                it.copy(
+                    status = BridgeStatus.ERROR,
+                    errorMessage = "Pairing failed ($lastHost:$lastPort): $detail",
                 )
             }
             postPairingNotification(
                 context = appCtx,
                 title = "Pairing Failed",
-                body = t.message ?: "Check code and try again.",
-                host = host,
-                port = port,
+                body = detail,
+                host = lastHost,
+                port = lastPort,
                 allowReply = true,
             )
             return@withContext false
@@ -343,7 +427,7 @@ object PhonexaAdbBridgeManager {
             _state.update {
                 it.copy(
                     status = BridgeStatus.ERROR,
-                    errorMessage = "Pairing rejected — double-check the 6-digit code and port.",
+                    errorMessage = "Pairing rejected on $lastHost:$lastPort — double-check the 6-digit code and port.",
                 )
             }
             return@withContext false
@@ -383,29 +467,47 @@ object PhonexaAdbBridgeManager {
                 true
             } else {
                 var ok = if (explicitConnectPort != null && explicitConnectPort > 0) {
-                    runCatching { adb.connect(hostHint, explicitConnectPort) }.getOrDefault(false)
+                    Log.i(TAG, "stage=connect trying $hostHint:$explicitConnectPort")
+                    runCatching { adb.connect(hostHint, explicitConnectPort) }
+                        .onFailure { Log.w(TAG, "stage=connect failed on $hostHint:$explicitConnectPort", it) }
+                        .getOrDefault(false)
                 } else {
                     false
                 }
+                if (!ok && explicitConnectPort != null && explicitConnectPort > 0 && hostHint != "127.0.0.1") {
+                    Log.i(TAG, "stage=connect trying loopback 127.0.0.1:$explicitConnectPort")
+                    ok = runCatching { adb.connect("127.0.0.1", explicitConnectPort) }
+                        .onFailure { Log.w(TAG, "stage=connect loopback failed", it) }
+                        .getOrDefault(false)
+                }
                 if (!ok) {
-                    ok = runCatching { adb.autoConnect(appCtx, 6_000) }.getOrDefault(false)
+                    Log.i(TAG, "stage=connect trying autoConnect()")
+                    ok = runCatching { adb.autoConnect(appCtx, 6_000) }
+                        .onFailure { Log.w(TAG, "stage=connect autoConnect failed", it) }
+                        .getOrDefault(false)
                 }
                 if (!ok && portHint != null && portHint > 0) {
-                    ok = runCatching { adb.connect(hostHint, portHint) }.getOrDefault(false)
+                    Log.i(TAG, "stage=connect trying portHint $hostHint:$portHint")
+                    ok = runCatching { adb.connect(hostHint, portHint) }
+                        .onFailure { Log.w(TAG, "stage=connect portHint failed", it) }
+                        .getOrDefault(false)
                 }
                 ok
             }
         } catch (t: Throwable) {
+            val detail = describeThrowable(t)
+            Log.e(TAG, "stage=connect exception: $detail", t)
             _state.update {
                 it.copy(
                     status = BridgeStatus.ERROR,
-                    errorMessage = "Connect failed: ${t.message ?: "Ensure Wireless Debugging is ON"}",
+                    errorMessage = "Connect failed: $detail",
                 )
             }
             return@withContext false
         }
 
         if (!connected) {
+            Log.w(TAG, "stage=connect all attempts returned false")
             _state.update {
                 it.copy(
                     status = BridgeStatus.ERROR,
@@ -424,11 +526,12 @@ object PhonexaAdbBridgeManager {
             val stream = adb.openStream(LocalServices.SHELL, "")
             val apkExpr = if (apkPath != null) "'$apkPath'" else "\$(pm path $pkg | head -n 1 | cut -d: -f2 | tr -d '\\r')"
             val launchCmd = "pkill -f PhonexaShellDaemon 2>/dev/null || true; " +
+                "pkill -f CallPilotShellDaemon 2>/dev/null || true; " +
                 "sleep 0.1; " +
                 "CLASSPATH=$apkExpr setsid app_process /system/bin " +
                 "com.callpilot.phone.recorder.PhonexaShellDaemon '$secret' '${PhonexaShellDaemon.DEFAULT_CONTROL_PORT}' " +
-                ">/data/local/tmp/phonexa_bridge.log 2>&1 </dev/null & " +
-                "sleep 0.4; echo PHONEXA_LAUNCH_DONE\n" +
+                ">/data/local/tmp/callpilot_bridge.log 2>&1 </dev/null & " +
+                "sleep 0.4; echo CALLPILOT_LAUNCH_DONE\n" +
                 "exit\n"
             val writer = BufferedWriter(OutputStreamWriter(stream.openOutputStream(), StandardCharsets.UTF_8))
             writer.write(launchCmd)
@@ -443,7 +546,7 @@ object PhonexaAdbBridgeManager {
                         if (avail > 0) {
                             val n = inStream.read(buf, 0, minOf(avail, buf.size))
                             if (n <= 0) break
-                            if (String(buf, 0, n, StandardCharsets.UTF_8).contains("PHONEXA_LAUNCH_DONE")) break
+                            if (String(buf, 0, n, StandardCharsets.UTF_8).contains("CALLPILOT_LAUNCH_DONE")) break
                         } else {
                             Thread.sleep(50)
                         }
@@ -452,10 +555,12 @@ object PhonexaAdbBridgeManager {
             }
             runCatching { stream.close() }
         } catch (t: Throwable) {
+            val detail = describeThrowable(t)
+            Log.e(TAG, "stage=shell failed: $detail", t)
             _state.update {
                 it.copy(
                     status = BridgeStatus.ERROR,
-                    errorMessage = "Failed starting daemon over ADB shell: ${t.message}",
+                    errorMessage = "Failed starting daemon over ADB shell: $detail",
                 )
             }
             return@withContext false
@@ -469,6 +574,16 @@ object PhonexaAdbBridgeManager {
                 break
             }
             delay(150)
+        }
+
+        if (!alive) {
+            val logTail = runCatching {
+                adb.openStream(LocalServices.SHELL, "tail -n 10 /data/local/tmp/callpilot_bridge.log 2>/dev/null || true")
+                    .openInputStream()
+                    .bufferedReader(StandardCharsets.UTF_8)
+                    .use { it.readText().trim() }
+            }.getOrDefault("")
+            Log.e(TAG, "stage=shell daemon did not respond on 47291; logTail=$logTail")
         }
 
         runCatching { adb.disconnect() }

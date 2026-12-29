@@ -2,13 +2,13 @@ package com.callpilot.phone.ai.bridge
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
-import org.conscrypt.Conscrypt
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
@@ -16,7 +16,6 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.Security
 import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
@@ -26,6 +25,12 @@ import java.util.concurrent.TimeUnit
 /**
  * Self-contained ADB client identity & connection manager backed by persisted 2048-bit RSA keys
  * in `filesDir/adb_keys` so Wireless Debugging pairing only happens once per device.
+ *
+ * NOTE: Does NOT call `Security.insertProviderAt(Conscrypt.newProvider(), 1)` globally because
+ * `libadb-android:3.1.1`'s `SslUtils.getSslContext()` explicitly instantiates
+ * `org.conscrypt.OpenSSLProvider` for its own TLSv1.3 `SSLContext`. Globally replacing provider #1
+ * can interfere with Android 16's platform JCA / OkHttp providers.
+ * Source: https://github.com/MuntashirAkon/libadb-android
  */
 class PhonexaAdbConnectionManager private constructor(
     context: Context,
@@ -39,10 +44,13 @@ class PhonexaAdbConnectionManager private constructor(
         setTimeout(15, TimeUnit.SECONDS)
 
         val keyDir = File(context.applicationContext.filesDir, "adb_keys").apply { mkdirs() }
-        val keyFile = File(keyDir, "phonexa_adb.pk8")
-        val certFile = File(keyDir, "phonexa_adb.der")
+        val keyFile = File(keyDir, "callpilot_adb.pk8")
+        val certFile = File(keyDir, "callpilot_adb.der")
+        val legacyKeyFile = File(keyDir, "phonexa_adb.pk8")
+        val legacyCertFile = File(keyDir, "phonexa_adb.der")
 
         val loaded = loadKeys(keyFile, certFile)
+            ?: loadKeys(legacyKeyFile, legacyCertFile)
         if (loaded != null) {
             privateKey = loaded.first
             certificate = loaded.second
@@ -69,6 +77,8 @@ class PhonexaAdbConnectionManager private constructor(
                 CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(bytes))
             }
             priv to cert
+        }.onFailure { err ->
+            Log.e(TAG, "Failed loading ADB keys from ${keyFile.name}", err)
         }.getOrNull()
     }
 
@@ -76,10 +86,13 @@ class PhonexaAdbConnectionManager private constructor(
         val (priv, cert) = generateSelfSignedCredentials()
         keyFile.writeBytes(priv.encoded)
         certFile.writeBytes(cert.encoded)
+        Log.i(TAG, "Generated new 2048-bit RSA CallPilot ADB identity (${keyFile.name})")
         return priv to cert
     }
 
     companion object {
+        private const val TAG = "CallPilotBridge"
+
         @Volatile
         private var instance: PhonexaAdbConnectionManager? = null
 
@@ -90,7 +103,7 @@ class PhonexaAdbConnectionManager private constructor(
             val pub = pair.public
             val priv = pair.private
 
-            val subject = X500Name("CN=Phonexa")
+            val subject = X500Name("CN=CallPilot")
             val now = Date()
             val expiry = Date(System.currentTimeMillis() + 10L * 365L * 24L * 3600L * 1000L)
             val serial = BigInteger(64, SecureRandom()).abs().let {
@@ -104,8 +117,8 @@ class PhonexaAdbConnectionManager private constructor(
                 subject,
                 pub,
             )
-            // Prefer the platform's default JCA provider (Conscrypt/AndroidOpenSSL) to avoid
-            // relying on BouncyCastle's reflection-loaded "BC" SPI in R8-minified release builds.
+            // Prefer the platform's default JCA provider (AndroidOpenSSL) to avoid relying on
+            // BouncyCastle's reflection-loaded "BC" SPI in R8-minified release builds.
             val signer = runCatching {
                 JcaContentSignerBuilder("SHA512withRSA").build(priv)
             }.getOrElse {
@@ -126,11 +139,6 @@ class PhonexaAdbConnectionManager private constructor(
 
         @Synchronized
         fun getInstance(context: Context): PhonexaAdbConnectionManager {
-            runCatching {
-                if (Security.getProvider("Conscrypt") == null) {
-                    Security.insertProviderAt(Conscrypt.newProvider(), 1)
-                }
-            }
             return instance ?: PhonexaAdbConnectionManager(context.applicationContext).also {
                 instance = it
             }

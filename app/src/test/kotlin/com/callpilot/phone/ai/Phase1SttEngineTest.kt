@@ -271,6 +271,11 @@ class Phase1SttEngineTest {
         assertEquals("RSA", rsaPriv.algorithm)
         assertEquals(2048, rsaPriv.modulus.bitLength())
         assertTrue(
+            "Expected CN=CallPilot subject, got ${x509.subjectX500Principal.name}",
+            x509.subjectX500Principal.name.contains("CN=CallPilot"),
+        )
+        assertFalse(x509.subjectX500Principal.name.contains("Phonexa", ignoreCase = true))
+        assertTrue(
             "Expected SHA512withRSA signature, got ${x509.sigAlgName}",
             x509.sigAlgName.contains("SHA512", ignoreCase = true) &&
                 x509.sigAlgName.contains("RSA", ignoreCase = true),

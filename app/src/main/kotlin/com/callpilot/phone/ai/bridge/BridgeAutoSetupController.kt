@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import com.callpilot.phone.activities.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -246,6 +247,7 @@ object BridgeAutoSetupController {
         devOptionsPollJob?.cancel()
         devOptionsPollJob = null
         PhonexaBridgeSetupAccessibilityService.resetStepState()
+        PhonexaAdbBridgeManager.startMdnsDiscoverySilently(appCtx)
 
         // If WRITE_SECURE_SETTINGS was ever granted, enable Wireless Debugging immediately.
         runCatching {
@@ -276,6 +278,7 @@ object BridgeAutoSetupController {
         if (!actionInFlight.compareAndSet(false, true)) return
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
+        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
 
         _state.update {
             it.copy(
@@ -329,6 +332,7 @@ object BridgeAutoSetupController {
         if (!actionInFlight.compareAndSet(false, true)) return
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
+        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
 
         _state.update {
             it.copy(
@@ -378,8 +382,10 @@ object BridgeAutoSetupController {
         devOptionsPollJob = null
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
+        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
         actionInFlight.set(false)
         forcePairingFallback = false
+        PhonexaAdbBridgeManager.stopWatchers()
         BridgeGuideOverlay.dismiss(appCtx)
         _state.update {
             it.copy(
@@ -397,6 +403,7 @@ object BridgeAutoSetupController {
         devOptionsPollJob = null
         wirelessRescanJob?.cancel()
         wirelessRescanJob = null
+        Log.i("CallPilotBridge", "AutoSetup captured pairing host=${info.host} port=${info.port}")
         forcePairingFallback = false
         BridgeGuideOverlay.showOrUpdate(
             context = appCtx,

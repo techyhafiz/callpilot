@@ -36,12 +36,24 @@
 -keep class com.callpilot.phone.recorder.PhonexaShellDaemon** { *; }
 -keep class com.callpilot.phone.recorder.ShellAiCallBridge** { *; }
 
-# Wireless ADB pairing & TLS (libadb-android, Conscrypt, BouncyCastle)
+# Wireless ADB pairing & TLS (libadb-android:3.1.1, spake2-android:2.2.1, conscrypt-android:2.5.3, BouncyCastle:1.80)
+# Sources:
+#   https://github.com/MuntashirAkon/libadb-android
+#   https://github.com/MuntashirAkon/spake2-java
+#   https://github.com/google/conscrypt/blob/master/android/proguard-rules.pro
 -keep class io.github.muntashirakon.adb.** { *; }
+-keep class io.github.muntashirakon.crypto.** { *; }
 -keep class org.conscrypt.** { *; }
 -keep class org.bouncycastle.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
+-dontwarn dalvik.system.BlockGuard**
+-dontwarn dalvik.system.CloseGuard
+-dontwarn com.android.org.conscrypt.**
+-dontwarn org.apache.harmony.**
 
 # EventBus events & subscribers
 -keepattributes *Annotation*

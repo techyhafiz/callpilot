@@ -87,7 +87,7 @@ class GroqWhisperClient(
             val request = Request.Builder()
                 .url("https://api.groq.com/openai/v1/audio/transcriptions")
                 .header("Authorization", "Bearer $key")
-                .header("User-Agent", "PhonexaDialer/1.8")
+                .header("User-Agent", "CallPilot/1.9")
                 .post(bodyBuilder.build())
                 .build()
 

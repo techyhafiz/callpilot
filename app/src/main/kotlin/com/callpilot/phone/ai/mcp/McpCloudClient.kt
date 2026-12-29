@@ -2,6 +2,7 @@ package com.callpilot.phone.ai.mcp
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import com.callpilot.phone.BuildConfig
 import com.callpilot.phone.ai.policy.CallPolicyStore
 import com.google.firebase.messaging.FirebaseMessaging
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+private const val TAG = "CallPilotMCP"
 private const val DEFAULT_TIMEOUT_MS = 8_000L
 private const val PRE_ANSWER_TIMEOUT_MS = 800L
 private const val FCM_TOKEN_WAIT_SEC = 5L
@@ -164,15 +166,18 @@ object McpCloudClient {
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
                     val err = "Register failed (HTTP ${res.code})"
+                    Log.w(TAG, "registerDevice failed: $err")
                     McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
                     McpSyncOutcome(ok = false, error = err)
                 } else {
+                    Log.i(TAG, "registerDevice HTTP ${res.code}")
                     McpCloudConfigStore.recordSyncActivity(appCtx, "Linked to Cloudflare MCP", error = null)
                     McpSyncOutcome(ok = true)
                 }
             }
         }.getOrElse { e ->
             val err = e.message ?: "Network error"
+            Log.e(TAG, "registerDevice exception: $err", e)
             McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
             McpSyncOutcome(ok = false, error = err)
         }
@@ -193,8 +198,15 @@ object McpCloudClient {
             .build()
         return runCatching {
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) null else res.body?.string()?.let { JSONObject(it) }
+                if (!res.isSuccessful) {
+                    Log.w(TAG, "fetchLargePayload failed reqId=$reqId HTTP ${res.code}")
+                    null
+                } else {
+                    res.body?.string()?.let { JSONObject(it) }
+                }
             }
+        }.onFailure { e ->
+            Log.e(TAG, "fetchLargePayload exception reqId=$reqId", e)
         }.getOrNull()
     }
 
@@ -224,8 +236,23 @@ object McpCloudClient {
             .post(body.toString().toRequestBody(jsonMedia))
             .build()
         return runCatching {
-            client.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    val err = "Reply failed (HTTP ${res.code})"
+                    Log.w(TAG, "postCommandReply reqId=$reqId HTTP ${res.code}")
+                    McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
+                    false
+                } else {
+                    Log.i(TAG, "postCommandReply reqId=$reqId HTTP ${res.code}")
+                    true
+                }
+            }
+        }.getOrElse { e ->
+            val err = "Reply error: ${e.javaClass.simpleName}: ${e.message ?: "network error"}"
+            Log.e(TAG, "postCommandReply exception reqId=$reqId", e)
+            McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
+            false
+        }
     }
 
     /**
@@ -251,7 +278,9 @@ object McpCloudClient {
         return runCatching {
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
-                    return McpSyncOutcome(ok = false, error = "Pending fetch HTTP ${res.code}")
+                    val err = "Pending fetch HTTP ${res.code}"
+                    Log.w(TAG, "drainPendingQueue failed: $err")
+                    return McpSyncOutcome(ok = false, error = err)
                 }
                 val body = res.body?.string().orEmpty()
                 val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
@@ -298,6 +327,7 @@ object McpCloudClient {
                 McpSyncOutcome(ok = true, appliedCount = applied, skippedExpiredCount = skipped)
             }
         }.getOrElse { e ->
+            Log.e(TAG, "drainPendingQueue exception", e)
             McpSyncOutcome(ok = false, error = e.message ?: "Sync network error")
         }
     }

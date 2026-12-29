@@ -23,14 +23,8 @@
       ]
     }
   ],
-  "kv_namespaces": [
-    {
-      "binding": "OAUTH_KV",
-      "id": "59d93f2b3a584ca2a33fd227fd5efc1a"
-    }
-  ],
   "vars": {
-    "MCP_RPC_TIMEOUT_MS": "10000",
+    "MCP_RPC_TIMEOUT_MS": "18000",
     "OFFLINE_QUEUE_TTL_SECONDS": "86400"
   }
 }

@@ -3,6 +3,7 @@ package com.callpilot.phone.ai.bridge
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.RemoteInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,8 @@ class AdbPairingReplyReceiver : BroadcastReceiver() {
         val host = intent.getStringExtra(PhonexaAdbBridgeManager.EXTRA_PAIRING_HOST)
         val port = intent.getIntExtra(PhonexaAdbBridgeManager.EXTRA_PAIRING_PORT, -1)
             .takeIf { it > 0 }
+        val livePort = PhonexaAdbBridgeManager.state.value.pairingPort
+        Log.i("CallPilotBridge", "Reply receiver triggered host=$host port=$port livePort=$livePort")
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {

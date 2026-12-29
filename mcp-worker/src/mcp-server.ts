@@ -100,7 +100,7 @@ function formatOutcomeToolResult(
   if (outcome.delivery_status === "QUEUED_PHONE_OFFLINE") {
     lines.push(
       "",
-      `> Phone did not answer within 10s. Leave queued to auto-apply when reconnected (or during next incoming call ring), or call \`discard_pending_queue\` with \`queue_id="${outcome.queue_id}"\` to cancel it immediately.`,
+      `> Phone did not answer within ${Math.round((outcome.round_trip_ms ?? 18_000) / 1000)}s. Leave queued to auto-apply when reconnected (or during next incoming call ring), or call \`discard_pending_queue\` with \`queue_id="${outcome.queue_id}"\` to cancel it immediately.`,
     );
   }
   if (outcome.data) {

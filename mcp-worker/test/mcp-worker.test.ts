@@ -6,6 +6,7 @@ import {
   type BridgeStoreAdapter,
 } from "../src/bridge-do.js";
 import type { SendFcmOptions, SendFcmResult } from "../src/fcm.js";
+import { handleWorkerFetch } from "../src/index.js";
 import {
   CALLPILOT_SERVER_INSTRUCTIONS,
   createCallPilotMcpServer,
@@ -133,7 +134,7 @@ describe("CallPilotBridgeEngine (Live FCM RPC + Ephemeral Offline Queue)", () =>
     expect(out.data?.initialized).toBe(true);
     expect(sentPushes).toHaveLength(1);
     expect(sentPushes[0].priority).toBe("high");
-    expect(sentPushes[0].ttlSeconds).toBe(0);
+    expect(sentPushes[0].ttlSeconds).toBe(30);
     expect(sentPushes[0].data.kind).toBe("rpc");
   });
 
@@ -194,7 +195,7 @@ describe("CallPilotBridgeEngine (Live FCM RPC + Ephemeral Offline Queue)", () =>
     expect(out.delivery_status).toBe("QUEUED_PHONE_OFFLINE");
     expect(out.queue_id).toMatch(/^q_/);
     expect(sentPushes).toHaveLength(2);
-    expect(sentPushes[0].ttlSeconds).toBe(0);
+    expect(sentPushes[0].ttlSeconds).toBe(30);
     expect(sentPushes[1].data.kind).toBe("sync_pending");
     expect(sentPushes[1].collapseKey).toBe("callpilot_pending_queue");
     expect(sentPushes[1].ttlSeconds).toBeGreaterThan(1700);
@@ -469,5 +470,157 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
     expect(publicHtml).not.toContain("FCM Push Ready");
     expect(publicHtml).not.toContain("cpdev_secret_should_not_appear");
     expect(publicHtml).not.toContain("callpilot.example.workers.dev/mcp");
+  });
+
+  it("retries live RPC FCM push once before timing out and cancels retry when reply arrives early", async () => {
+    const store = new InMemoryBridgeStore();
+    const sentPushes: SendFcmOptions[] = [];
+    const engine = new CallPilotBridgeEngine(store, TEST_ENV, async (_env, opts): Promise<SendFcmResult> => {
+      sentPushes.push(opts);
+      if (sentPushes.length === 2) {
+        setTimeout(() => {
+          engine.submitDeviceReply({
+            req_id: opts.data.req_id,
+            command_id: opts.data.command_id,
+            ok: true,
+            data: { recovered_on_retry: true },
+          });
+        }, 10);
+      }
+      return { ok: true };
+    });
+    engine.registerDevice({ fcm_token: "fcm_retry_tok" });
+
+    const out = await engine.dispatchCommand({
+      tool: "get_status",
+      args: {},
+      is_write: false,
+      summary: "Retry test",
+      timeout_ms: 200,
+      retry_after_ms: 40,
+    });
+    expect(out.delivery_status).toBe("CONFIRMED_ON_PHONE");
+    expect(out.data?.recovered_on_retry).toBe(true);
+    expect(sentPushes).toHaveLength(2);
+    expect(sentPushes[0].ttlSeconds).toBe(30);
+    expect(sentPushes[1].ttlSeconds).toBe(20);
+    expect(out.timeline.some((line) => line.includes("Retried FCM wake push"))).toBe(true);
+
+    // Early reply cancels retry timer cleanly
+    sentPushes.length = 0;
+    const earlyEngine = new CallPilotBridgeEngine(store, TEST_ENV, async (_env, opts): Promise<SendFcmResult> => {
+      sentPushes.push(opts);
+      setTimeout(() => {
+        earlyEngine.submitDeviceReply({
+          req_id: opts.data.req_id,
+          command_id: opts.data.command_id,
+          ok: true,
+          data: { fast: true },
+        });
+      }, 5);
+      return { ok: true };
+    });
+    const fastOut = await earlyEngine.dispatchCommand({
+      tool: "get_status",
+      args: {},
+      is_write: false,
+      summary: "Fast test",
+      timeout_ms: 250,
+      retry_after_ms: 60,
+    });
+    expect(fastOut.delivery_status).toBe("CONFIRMED_ON_PHONE");
+    await new Promise((r) => setTimeout(r, 90));
+    expect(sentPushes).toHaveLength(1);
+  });
+});
+
+describe("API-Key MCP Worker Routing (No OAuth)", () => {
+  const okMcp = async () =>
+    Response.json({ jsonrpc: "2.0", id: 1, result: { ok: true } });
+
+  it("rejects unauthenticated or query-string /mcp requests without WWW-Authenticate", async () => {
+    const resMissing = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", { method: "POST" }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resMissing.status).toBe(401);
+    expect(resMissing.headers.get("WWW-Authenticate")).toBeNull();
+
+    const resQuery = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp?api_key=secret-pass", {
+        method: "POST",
+      }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resQuery.status).toBe(401);
+
+    const resWrong = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer wrong-key" },
+      }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resWrong.status).toBe(401);
+  });
+
+  it("accepts Authorization: Bearer, X-API-Key, raw Authorization, and CORS OPTIONS", async () => {
+    const resOpt = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", { method: "OPTIONS" }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resOpt.status).toBe(204);
+    expect(resOpt.headers.get("Access-Control-Allow-Headers")).toContain("X-API-Key");
+
+    const resBearer = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret-pass" },
+      }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resBearer.status).toBe(200);
+
+    const resXKey = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { "X-API-Key": "secret-pass" },
+      }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resXKey.status).toBe(200);
+
+    const resRaw = await handleWorkerFetch(
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "secret-pass" },
+      }),
+      TEST_ENV,
+      okMcp,
+    );
+    expect(resRaw.status).toBe(200);
+  });
+
+  it("returns 404 for /, /authorize, /oauth/*, and /.well-known/oauth-authorization-server", async () => {
+    for (const path of [
+      "/",
+      "/authorize",
+      "/oauth/token",
+      "/oauth/register",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      const res = await handleWorkerFetch(
+        new Request(`https://callpilot.example.workers.dev${path}`),
+        TEST_ENV,
+        okMcp,
+      );
+      expect(res.status).toBe(404);
+    }
   });
 });
