@@ -2,6 +2,15 @@ name: CallPilot release build
 
 on:
   workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Build flavor (foss = bundled Call Bridge scrcpy-server, core = F-Droid unbundled)'
+        required: false
+        default: 'foss'
+        type: choice
+        options:
+          - foss
+          - core
   push:
     branches: [main]
     paths:
@@ -42,33 +51,43 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json for FCM push support."
           fi
-      - name: Build the optimised Core release without API keys
-        run: bash gradlew -PstripApiKeys=true :app:assembleCoreRelease --console=plain
+      - name: Build the optimised release APK without API keys
+        env:
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}
+        run: |
+          if [ "$BUILD_FLAVOR" = "foss" ]; then
+            TASK=":app:assembleFossRelease"
+          else
+            TASK=":app:assembleCoreRelease"
+          fi
+          bash gradlew -PstripApiKeys=true "$TASK" --console=plain
       - name: Check application ID, version, alignment and signing input
+        env:
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}
         run: |
           set -euo pipefail
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          apk=(app/build/outputs/apk/core/release/*-unsigned.apk)
+          apk=(app/build/outputs/apk/"$BUILD_FLAVOR"/release/*-unsigned.apk)
           test "${#apk[@]}" = 1 && test -f "${apk[0]}"
           "$tools/zipalign" -c 4 "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
           grep '^package:' "$RUNNER_TEMP/badging"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
           mkdir -p dist
-          cp "$apk" dist/CallPilot-core-release-unsigned.apk
+          cp "$apk" "dist/CallPilot-${BUILD_FLAVOR}-release-unsigned.apk"
           python3 - <<'PY'
-          import hashlib, struct
+          import hashlib, os, struct
           from pathlib import Path
           from zipfile import ZipFile
 
+          flavor = os.environ["BUILD_FLAVOR"]
           settings = dict(line.split("=", 1) for line in Path("gradle.properties").read_text().splitlines()
                           if "=" in line and not line.startswith("#"))
-          import os
           pkg = (Path(os.environ["RUNNER_TEMP"]) / "badging").read_text().splitlines()[0]
           for field, key in [("name", "APP_ID"), ("versionCode", "VERSION_CODE"), ("versionName", "VERSION_NAME")]:
               if f"{field}='{settings[key]}'" not in pkg:
                   raise ValueError("Unexpected " + field)
-          apk = Path("dist/CallPilot-core-release-unsigned.apk")
+          apk = Path(f"dist/CallPilot-{flavor}-release-unsigned.apk")
           with ZipFile(apk) as archive:
               directory = archive.start_dir
               if archive.testzip() is not None:
@@ -92,7 +111,7 @@ jobs:
       - name: Save the release build for offline signing
         uses: actions/upload-artifact@v7
         with:
-          name: CallPilot-core-release-unsigned
+          name: CallPilot-${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}-release-unsigned
           path: dist/*.apk
           compression-level: 0
           if-no-files-found: error

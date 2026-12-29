@@ -26,7 +26,7 @@
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      "id": "REPLACE_WITH_KV_NAMESPACE_ID"
+      "id": "59d93f2b3a584ca2a33fd227fd5efc1a"
     }
   ],
   "vars": {
