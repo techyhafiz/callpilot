@@ -318,8 +318,8 @@ object PhonexaAdbBridgeManager {
             )
         }
 
-        val adb = PhonexaAdbConnectionManager.getInstance(appCtx)
         val paired = try {
+            val adb = PhonexaAdbConnectionManager.getInstance(appCtx)
             adb.pair(host, port, cleanCode)
         } catch (t: Throwable) {
             _state.update {
@@ -374,8 +374,9 @@ object PhonexaAdbBridgeManager {
             )
         }
 
-        val adb = PhonexaAdbConnectionManager.getInstance(appCtx)
+        val adb: PhonexaAdbConnectionManager
         val connected = try {
+            adb = PhonexaAdbConnectionManager.getInstance(appCtx)
             val portHint = explicitConnectPort?.takeIf { it > 0 } ?: _state.value.connectPort
             val hostHint = explicitConnectHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
             if (adb.isConnected) {

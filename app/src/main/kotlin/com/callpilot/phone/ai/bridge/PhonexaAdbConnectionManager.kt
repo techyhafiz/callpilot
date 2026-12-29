@@ -73,33 +73,7 @@ class PhonexaAdbConnectionManager private constructor(
     }
 
     private fun generateAndPersistKeys(keyFile: File, certFile: File): Pair<PrivateKey, Certificate> {
-        val kpg = KeyPairGenerator.getInstance("RSA")
-        kpg.initialize(2048, SecureRandom())
-        val pair = kpg.generateKeyPair()
-        val pub = pair.public
-        val priv = pair.private
-
-        val subject = X500Name("CN=Phonexa")
-        val now = Date()
-        val expiry = Date(System.currentTimeMillis() + 10L * 365L * 24L * 3600L * 1000L)
-        val serial = BigInteger(64, SecureRandom()).abs().let {
-            if (it == BigInteger.ZERO) BigInteger.ONE else it
-        }
-        val certBuilder = JcaX509v3CertificateBuilder(
-            subject,
-            serial,
-            now,
-            expiry,
-            subject,
-            pub,
-        )
-        val signer = JcaContentSignerBuilder("SHA512withRSA")
-            .setProvider(BouncyCastleProvider())
-            .build(priv)
-        val cert = JcaX509CertificateConverter()
-            .setProvider(BouncyCastleProvider())
-            .getCertificate(certBuilder.build(signer))
-
+        val (priv, cert) = generateSelfSignedCredentials()
         keyFile.writeBytes(priv.encoded)
         certFile.writeBytes(cert.encoded)
         return priv to cert
@@ -108,6 +82,47 @@ class PhonexaAdbConnectionManager private constructor(
     companion object {
         @Volatile
         private var instance: PhonexaAdbConnectionManager? = null
+
+        internal fun generateSelfSignedCredentials(): Pair<PrivateKey, Certificate> {
+            val kpg = KeyPairGenerator.getInstance("RSA")
+            kpg.initialize(2048, SecureRandom())
+            val pair = kpg.generateKeyPair()
+            val pub = pair.public
+            val priv = pair.private
+
+            val subject = X500Name("CN=Phonexa")
+            val now = Date()
+            val expiry = Date(System.currentTimeMillis() + 10L * 365L * 24L * 3600L * 1000L)
+            val serial = BigInteger(64, SecureRandom()).abs().let {
+                if (it == BigInteger.ZERO) BigInteger.ONE else it
+            }
+            val certBuilder = JcaX509v3CertificateBuilder(
+                subject,
+                serial,
+                now,
+                expiry,
+                subject,
+                pub,
+            )
+            // Prefer the platform's default JCA provider (Conscrypt/AndroidOpenSSL) to avoid
+            // relying on BouncyCastle's reflection-loaded "BC" SPI in R8-minified release builds.
+            val signer = runCatching {
+                JcaContentSignerBuilder("SHA512withRSA").build(priv)
+            }.getOrElse {
+                JcaContentSignerBuilder("SHA512withRSA")
+                    .setProvider(BouncyCastleProvider())
+                    .build(priv)
+            }
+            val certHolder = certBuilder.build(signer)
+            val cert = runCatching {
+                JcaX509CertificateConverter().getCertificate(certHolder)
+            }.getOrElse {
+                JcaX509CertificateConverter()
+                    .setProvider(BouncyCastleProvider())
+                    .getCertificate(certHolder)
+            }
+            return priv to cert
+        }
 
         @Synchronized
         fun getInstance(context: Context): PhonexaAdbConnectionManager {

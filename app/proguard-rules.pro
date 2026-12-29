@@ -33,8 +33,13 @@
 -keep interface com.callpilot.phone.recorder.IShellService { *; }
 -keep class com.callpilot.phone.recorder.IShellService$* { *; }
 -keep class com.callpilot.phone.recorder.ShellService { *; }
--keep class com.callpilot.phone.recorder.PhonexaShellDaemon { *; }
--keep class com.callpilot.phone.recorder.ShellAiCallBridge { *; }
+-keep class com.callpilot.phone.recorder.PhonexaShellDaemon** { *; }
+-keep class com.callpilot.phone.recorder.ShellAiCallBridge** { *; }
+
+# Wireless ADB pairing & TLS (libadb-android, Conscrypt, BouncyCastle)
+-keep class io.github.muntashirakon.adb.** { *; }
+-keep class org.conscrypt.** { *; }
+-keep class org.bouncycastle.** { *; }
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 

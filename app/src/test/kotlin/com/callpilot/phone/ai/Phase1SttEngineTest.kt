@@ -264,6 +264,29 @@ class Phase1SttEngineTest {
     }
 
     @Test
+    fun adbConnectionManagerGeneratesAndReloadsSelfSignedRsaCredentialsWithoutBcProvider() {
+        val (priv, cert) = com.callpilot.phone.ai.bridge.PhonexaAdbConnectionManager.generateSelfSignedCredentials()
+        val rsaPriv = priv as java.security.interfaces.RSAPrivateKey
+        val x509 = cert as java.security.cert.X509Certificate
+        assertEquals("RSA", rsaPriv.algorithm)
+        assertEquals(2048, rsaPriv.modulus.bitLength())
+        assertTrue(
+            "Expected SHA512withRSA signature, got ${x509.sigAlgName}",
+            x509.sigAlgName.contains("SHA512", ignoreCase = true) &&
+                x509.sigAlgName.contains("RSA", ignoreCase = true),
+        )
+        x509.verify(x509.publicKey)
+
+        // Verify PKCS8 private key + DER X.509 certificate round-trip cleanly just like loadKeys().
+        val reloadedPriv = java.security.KeyFactory.getInstance("RSA")
+            .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(priv.encoded))
+        val reloadedCert = java.security.cert.CertificateFactory.getInstance("X.509")
+            .generateCertificate(java.io.ByteArrayInputStream(cert.encoded)) as java.security.cert.X509Certificate
+        assertEquals(rsaPriv.modulus, (reloadedPriv as java.security.interfaces.RSAPrivateKey).modulus)
+        reloadedCert.verify(reloadedCert.publicKey)
+    }
+
+    @Test
     fun energyVadTriggersEndOfSpeechWithin550msTrailingSilence() {
         val turns = mutableListOf<ByteArray>()
         val vad = EnergyVadSegmenter(
