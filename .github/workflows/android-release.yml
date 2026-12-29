@@ -14,8 +14,14 @@ on:
   push:
     branches: [main]
     paths:
+      - 'app/**'
       - 'gradle.properties'
+      - 'gradle/libs.versions.toml'
       - '.github/workflows/android-release.yml'
+
+concurrency:
+  group: callpilot-release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -53,7 +59,7 @@ jobs:
           fi
       - name: Build the optimised release APK without API keys
         env:
-          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'foss' }}
         run: |
           if [ "$BUILD_FLAVOR" = "foss" ]; then
             TASK=":app:assembleFossRelease"
@@ -63,7 +69,7 @@ jobs:
           bash gradlew -PstripApiKeys=true "$TASK" --console=plain
       - name: Check application ID, version, alignment and signing input
         env:
-          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'foss' }}
         run: |
           set -euo pipefail
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -111,7 +117,7 @@ jobs:
       - name: Save the release build for offline signing
         uses: actions/upload-artifact@v7
         with:
-          name: CallPilot-${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'core' }}-release-unsigned
+          name: CallPilot-${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'foss' }}-release-unsigned
           path: dist/*.apk
           compression-level: 0
           if-no-files-found: error
