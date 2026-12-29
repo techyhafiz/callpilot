@@ -1,5 +1,5 @@
 export interface Env {
-  OAUTH_KV?: KVNamespace;
+  OAUTH_KV: KVNamespace;
   CALLPILOT_BRIDGE: DurableObjectNamespace;
   ADMIN_PASSPHRASE: string;
   FIREBASE_PROJECT_ID?: string;

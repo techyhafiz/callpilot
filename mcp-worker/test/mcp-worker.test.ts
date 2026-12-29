@@ -1,12 +1,24 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { describe, expect, it } from "vitest";
-import { renderPairPage } from "../src/auth-ui.js";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/workers-oauth-provider", () => ({
+  AuthorizationError: class AuthorizationError extends Error {
+    description = "";
+  },
+  OAuthProvider: class OAuthProvider {
+    constructor(_config: unknown) {}
+    async fetch() {
+      return new Response("OAuthProvider mock", { status: 401 });
+    }
+  },
+}));
+import { renderAuthorizePage, renderPairPage } from "../src/auth-ui.js";
 import {
   CallPilotBridgeEngine,
   type BridgeStoreAdapter,
 } from "../src/bridge-do.js";
 import type { SendFcmOptions, SendFcmResult } from "../src/fcm.js";
-import { handleWorkerFetch } from "../src/index.js";
+import { handleDefaultRoute, handleWorkerFetch } from "../src/index.js";
 import {
   CALLPILOT_SERVER_INSTRUCTIONS,
   createCallPilotMcpServer,
@@ -534,93 +546,92 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
   });
 });
 
-describe("API-Key MCP Worker Routing (No OAuth)", () => {
+describe("Dual-Auth MCP Worker Routing (OAuth 2.1 + API Key)", () => {
   const okMcp = async () =>
-    Response.json({ jsonrpc: "2.0", id: 1, result: { ok: true } });
+    Response.json({ jsonrpc: "2.0", id: 1, result: { via: "api_key" } });
+  const stubCtx = {} as ExecutionContext;
 
-  it("rejects unauthenticated or query-string /mcp requests without WWW-Authenticate", async () => {
-    const resMissing = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp", { method: "POST" }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resMissing.status).toBe(401);
-    expect(resMissing.headers.get("WWW-Authenticate")).toBeNull();
+  it("handles API-key fast path for Bearer, X-API-Key, raw Authorization, and CORS OPTIONS", async () => {
+    let oauthCalls = 0;
+    const oauthFallback = async () => {
+      oauthCalls++;
+      return Response.json({ via: "oauth" }, { status: 401 });
+    };
 
-    const resQuery = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp?api_key=secret-pass", {
-        method: "POST",
-      }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resQuery.status).toBe(401);
-
-    const resWrong = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp", {
-        method: "POST",
-        headers: { Authorization: "Bearer wrong-key" },
-      }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resWrong.status).toBe(401);
-  });
-
-  it("accepts Authorization: Bearer, X-API-Key, raw Authorization, and CORS OPTIONS", async () => {
     const resOpt = await handleWorkerFetch(
       new Request("https://callpilot.example.workers.dev/mcp", { method: "OPTIONS" }),
       TEST_ENV,
-      okMcp,
+      stubCtx,
+      { mcpHandler: okMcp, oauthFallback },
     );
     expect(resOpt.status).toBe(204);
     expect(resOpt.headers.get("Access-Control-Allow-Headers")).toContain("X-API-Key");
 
-    const resBearer = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp", {
-        method: "POST",
-        headers: { Authorization: "Bearer secret-pass" },
-      }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resBearer.status).toBe(200);
-
-    const resXKey = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp", {
-        method: "POST",
-        headers: { "X-API-Key": "secret-pass" },
-      }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resXKey.status).toBe(200);
-
-    const resRaw = await handleWorkerFetch(
-      new Request("https://callpilot.example.workers.dev/mcp", {
-        method: "POST",
-        headers: { Authorization: "secret-pass" },
-      }),
-      TEST_ENV,
-      okMcp,
-    );
-    expect(resRaw.status).toBe(200);
+    const validHeaderSets: Array<Record<string, string>> = [
+      { Authorization: "Bearer secret-pass" },
+      { "X-API-Key": "secret-pass" },
+      { Authorization: "secret-pass" },
+    ];
+    for (const headers of validHeaderSets) {
+      const res = await handleWorkerFetch(
+        new Request("https://callpilot.example.workers.dev/mcp", { method: "POST", headers }),
+        TEST_ENV,
+        stubCtx,
+        { mcpHandler: okMcp, oauthFallback },
+      );
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { result: { via: string } }).result.via).toBe("api_key");
+    }
+    expect(oauthCalls).toBe(0);
   });
 
-  it("returns 404 for /, /authorize, /oauth/*, and /.well-known/oauth-authorization-server", async () => {
-    for (const path of [
-      "/",
-      "/authorize",
-      "/oauth/token",
-      "/oauth/register",
-      "/.well-known/oauth-authorization-server",
+  it("delegates missing headers, query-string keys, wrong keys, and OAuth tokens to OAuthProvider", async () => {
+    let oauthCalls = 0;
+    const oauthFallback = async () => {
+      oauthCalls++;
+      return new Response(JSON.stringify({ error: "invalid_token" }), {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Bearer resource_metadata="https://callpilot.example.workers.dev/.well-known/oauth-protected-resource/mcp"' },
+      });
+    };
+
+    for (const req of [
+      new Request("https://callpilot.example.workers.dev/mcp", { method: "POST" }),
+      new Request("https://callpilot.example.workers.dev/mcp?api_key=secret-pass", { method: "POST" }),
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer oauth_tok_xyz" },
+      }),
+      new Request("https://callpilot.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer wrong-key" },
+      }),
     ]) {
-      const res = await handleWorkerFetch(
-        new Request(`https://callpilot.example.workers.dev${path}`),
-        TEST_ENV,
-        okMcp,
-      );
-      expect(res.status).toBe(404);
+      const res = await handleWorkerFetch(req, TEST_ENV, stubCtx, {
+        mcpHandler: okMcp,
+        oauthFallback,
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("WWW-Authenticate")).toContain("resource_metadata");
     }
+    expect(oauthCalls).toBe(4);
+  });
+
+  it("returns 404 for /, renders escaped /authorize consent page", async () => {
+    const resRoot = await handleDefaultRoute(
+      new Request("https://callpilot.example.workers.dev/"),
+      TEST_ENV as never,
+    );
+    expect(resRoot.status).toBe(404);
+
+    const html = renderAuthorizePage({
+      handle: "h_123",
+      clientName: "<script>alert(1)</script>ChatGPT",
+      redirectHost: "chatgpt.com",
+      scopes: ["mcp:read", "mcp:write"],
+    });
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;ChatGPT");
+    expect(html).toContain("Admin Passphrase");
   });
 });

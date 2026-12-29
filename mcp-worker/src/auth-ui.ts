@@ -1,5 +1,5 @@
 /**
- * Light-theme HTML page for private phone pairing (/pair).
+ * Light-theme HTML pages for OAuth 2.1 consent (/authorize) and private phone pairing (/pair).
  * Every dynamic string is HTML-escaped to prevent XSS.
  */
 
@@ -39,12 +39,14 @@ const BASE_STYLES = `
     font-size: 15px; background: #ffffff; color: #0f172a; margin-bottom: 16px;
   }
   input:focus { outline: 2px solid #0d9488; border-color: #0d9488; }
+  .row { display: flex; gap: 10px; }
   button {
-    width: 100%; padding: 12px 16px; border-radius: 12px; font-size: 15px; font-weight: 600;
+    flex: 1; width: 100%; padding: 12px 16px; border-radius: 12px; font-size: 15px; font-weight: 600;
     border: none; cursor: pointer;
   }
   .primary { background: #0f766e; color: #ffffff; }
   .primary:hover { background: #115e59; }
+  .secondary { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
   .err {
     background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;
     padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 14px;
@@ -55,6 +57,47 @@ const BASE_STYLES = `
   }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 `;
+
+export function renderAuthorizePage(opts: {
+  handle: string;
+  clientName: string;
+  redirectHost: string;
+  scopes: string[];
+  error?: string;
+}): string {
+  const scopeList = opts.scopes.length > 0 ? opts.scopes.join(", ") : "mcp:read, mcp:write";
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>Authorize CallPilot MCP</title>
+  <style>${BASE_STYLES}</style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">CallPilot Remote MCP</span>
+    <h1>Approve AI Connection</h1>
+    <p><strong>${escapeHtml(opts.clientName)}</strong> wants to connect to your personal CallPilot phone controller.</p>
+    <div class="box">
+      <div><strong>Redirect host:</strong> ${escapeHtml(opts.redirectHost)}</div>
+      <div><strong>Scopes:</strong> ${escapeHtml(scopeList)}</div>
+    </div>
+    ${opts.error ? `<div class="err">${escapeHtml(opts.error)}</div>` : ""}
+    <form method="POST" action="/authorize">
+      <input type="hidden" name="handle" value="${escapeHtml(opts.handle)}" />
+      <label for="passphrase">Admin Passphrase</label>
+      <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required autofocus placeholder="Enter your private passphrase" />
+      <div class="row">
+        <button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button>
+        <button type="submit" name="decision" value="approve" class="primary">Approve</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>`;
+}
 
 export function renderPairPage(opts: {
   workerOrigin: string;
@@ -89,7 +132,8 @@ export function renderPairPage(opts: {
       opts.authenticated
         ? `<div class="box">
             <div><strong>MCP Endpoint:</strong><br/><code>${escapeHtml(opts.workerOrigin)}/mcp</code></div>
-            <div style="margin-top:6px"><strong>Auth Header:</strong><br/><code>Authorization: Bearer &lt;Admin Passphrase&gt;</code> (or <code>X-API-Key</code>)</div>
+            <div style="margin-top:6px"><strong>ChatGPT Web/Mobile:</strong> OAuth (enter your Admin Passphrase once)</div>
+            <div style="margin-top:6px"><strong>API-Key Clients:</strong> <code>Authorization: Bearer &lt;Admin Passphrase&gt;</code> or <code>X-API-Key</code></div>
             <hr style="border:none;border-top:1px solid #e2e8f0;margin:10px 0" />
             <div><strong>Phone Paired:</strong> ${opts.paired ? "Yes" : "Not yet"}</div>
             <div><strong>FCM Push Ready:</strong> ${opts.hasFcmToken ? "Yes" : "Waiting for phone registration"}</div>
