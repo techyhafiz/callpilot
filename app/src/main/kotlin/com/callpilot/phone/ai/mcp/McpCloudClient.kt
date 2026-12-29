@@ -4,16 +4,19 @@ import android.content.Context
 import android.os.Build
 import com.callpilot.phone.BuildConfig
 import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.google.firebase.messaging.FirebaseMessaging
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val DEFAULT_TIMEOUT_MS = 8_000L
 private const val PRE_ANSWER_TIMEOUT_MS = 800L
+private const val FCM_TOKEN_WAIT_SEC = 5L
 
 data class McpSyncOutcome(
     val ok: Boolean,
@@ -35,6 +38,100 @@ object McpCloudClient {
         .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         .build()
+
+    fun normalizeWorkerOrigin(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return withScheme
+            .trimEnd('/')
+            .removeSuffix("/mcp")
+            .removeSuffix("/pair")
+            .trimEnd('/')
+    }
+
+    /**
+     * Authenticates against POST <workerUrl>/api/pair/auto with the owner's Admin Passphrase,
+     * fetches a rotated Device Pairing Token automatically, persists it, acquires the Firebase
+     * FCM token, and registers the device for push — zero manual token copy-pasting.
+     */
+    fun autoPairWithPassphrase(
+        context: Context,
+        workerUrl: String,
+        passphrase: String,
+        client: OkHttpClient = buildClient(DEFAULT_TIMEOUT_MS),
+    ): McpSyncOutcome {
+        val appCtx = context.applicationContext ?: context
+        val cleanUrl = normalizeWorkerOrigin(workerUrl)
+        val cleanPass = passphrase.trim()
+        if (!cleanUrl.startsWith("http")) {
+            return McpSyncOutcome(ok = false, error = "Enter a valid Cloudflare Worker URL.")
+        }
+        if (cleanPass.isEmpty()) {
+            return McpSyncOutcome(ok = false, error = "Enter your Admin Passphrase.")
+        }
+
+        val pairBody = JSONObject().put("passphrase", cleanPass).toString()
+        val req = Request.Builder()
+            .url("$cleanUrl/api/pair/auto")
+            .post(pairBody.toRequestBody(jsonMedia))
+            .build()
+
+        val deviceToken = runCatching {
+            client.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val err = json?.optString("error", "").orEmpty().ifBlank {
+                        if (res.code == 401) "Invalid admin passphrase." else "Pair failed (HTTP ${res.code})"
+                    }
+                    McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
+                    return McpSyncOutcome(ok = false, error = err)
+                }
+                json?.optString("device_token", "").orEmpty().trim()
+            }
+        }.getOrElse { e ->
+            val err = e.message ?: "Network error contacting Worker"
+            McpCloudConfigStore.recordSyncActivity(appCtx, "", error = err)
+            return McpSyncOutcome(ok = false, error = err)
+        }
+
+        if (deviceToken.isEmpty()) {
+            return McpSyncOutcome(ok = false, error = "Worker returned an empty device token.")
+        }
+
+        McpCloudConfigStore.savePairing(appCtx, cleanUrl, deviceToken)
+        val fcmToken = fetchFcmTokenBlocking(appCtx)
+        if (!fcmToken.isNullOrBlank()) {
+            McpCloudConfigStore.saveFcmToken(appCtx, fcmToken)
+            return registerDevice(appCtx, fcmTokenOverride = fcmToken, client = client)
+        }
+        CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(appCtx)
+        McpCloudConfigStore.recordSyncActivity(appCtx, "Paired (waiting for FCM token)", error = null)
+        return McpSyncOutcome(ok = true)
+    }
+
+    private fun fetchFcmTokenBlocking(appCtx: Context): String? {
+        val existing = McpCloudConfigStore.ensureLoaded(appCtx).fcmToken
+        var fetched: String? = null
+        val latch = CountDownLatch(1)
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    fetched = task.result?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                latch.countDown()
+            }
+            latch.await(FCM_TOKEN_WAIT_SEC, TimeUnit.SECONDS)
+        }
+        return fetched ?: existing.takeIf { it.isNotBlank() }
+    }
 
     fun registerDevice(
         context: Context,

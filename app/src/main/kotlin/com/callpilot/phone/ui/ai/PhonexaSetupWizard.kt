@@ -18,22 +18,30 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Hearing
-import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -63,13 +73,16 @@ import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.bridge.BridgeHealth
 import com.callpilot.phone.ai.bridge.BridgeUiState
 import com.callpilot.phone.ai.bridge.health
-import com.callpilot.phone.ai.mcp.CallPilotFirebaseMessagingService
+import com.callpilot.phone.ai.mcp.McpCloudClient
 import com.callpilot.phone.ai.mcp.McpCloudConfigStore
 import com.callpilot.phone.ui.components.PilotGroup
 import com.callpilot.phone.ui.components.PilotRow
 import com.callpilot.phone.ui.components.callPilotBackground
 import com.callpilot.phone.ui.components.relayTopBarInsets
 import com.callpilot.phone.ui.theme.RelayTextTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.fossify.commons.models.contacts.Contact
 
 /**
@@ -96,11 +109,15 @@ fun PhonexaSetupWizardSheetContent(
     onFinish: () -> Unit = onFinishAndOpenChat,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val mcpState by McpCloudConfigStore.state.collectAsStateWithLifecycle()
     var step by rememberSaveable { mutableIntStateOf(0) }
     var geminiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var workerUrl by remember(mcpState.workerUrl) { mutableStateOf(mcpState.workerUrl) }
-    var deviceToken by remember(mcpState.deviceToken) { mutableStateOf(mcpState.deviceToken) }
+    var passphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+    var pairingBusy by remember { mutableStateOf(false) }
+    var pairingStatus by remember { mutableStateOf<String?>(null) }
 
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -251,7 +268,7 @@ fun PhonexaSetupWizardSheetContent(
             else -> {
                 Text("Connect Your AI via MCP", style = RelayTextTokens.headlineMd)
                 Text(
-                    text = "Paste your Cloudflare Worker URL and Device Token (from /pair). Then tell ChatGPT or Meta Muse to initialize CallPilot and define your modes, groups, and caller rules.",
+                    text = "Enter your Cloudflare Worker URL and Admin Passphrase — CallPilot pairs itself automatically. Then tell ChatGPT or Meta Muse to initialize CallPilot and define your modes, groups, and caller rules.",
                     style = RelayTextTokens.bodyMd,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -264,19 +281,72 @@ fun PhonexaSetupWizardSheetContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = deviceToken,
-                    onValueChange = { deviceToken = it },
-                    label = { Text("Device Pairing Token") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Admin Passphrase") },
+                    placeholder = { Text("Enter your private passphrase") },
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                            Icon(
+                                imageVector = if (showPassphrase) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showPassphrase) "Hide passphrase" else "Show passphrase",
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!pairingStatus.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = pairingStatus.orEmpty(),
+                            style = RelayTextTokens.bodySm,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+                OutlinedButton(
+                    enabled = !pairingBusy && workerUrl.trim().isNotEmpty() && passphrase.trim().isNotEmpty(),
+                    onClick = {
+                        pairingBusy = true
+                        pairingStatus = null
+                        val urlInput = workerUrl
+                        val passInput = passphrase
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                McpCloudClient.autoPairWithPassphrase(context, urlInput, passInput)
+                            }
+                            if (res.ok) {
+                                passphrase = ""
+                                pairingStatus = "Auto-paired & registered with Cloudflare MCP."
+                            } else {
+                                pairingStatus = res.error ?: "Auto-pairing failed."
+                            }
+                            pairingBusy = false
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                ) {
+                    if (pairingBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (mcpState.isPaired) "Re-Pair Automatically" else "Connect & Auto-Pair")
+                    }
+                }
                 if (mcpState.isPaired) {
                     PilotGroup {
                         PilotRow(
                             title = "Linked Worker",
                             icon = Icons.Outlined.CloudDone,
-                            value = "Paired",
+                            value = if (mcpState.isReadyForPush) "Push Ready" else "Paired",
                             detail = "${mcpState.workerUrl}/mcp",
                             divider = false,
                         ) {}
@@ -292,23 +362,39 @@ fun PhonexaSetupWizardSheetContent(
         ) {
             if (step > 0) {
                 OutlinedButton(
+                    enabled = !pairingBusy,
                     onClick = { step -= 1 },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("Back") }
             }
             Button(
+                enabled = !pairingBusy,
                 onClick = {
                     if (step == 1 && geminiKey.trim() != settings.geminiApiKey) {
                         AiSettingsStore.updateApiKeys(context, geminiKey.trim(), settings.groqApiKey)
                     }
                     if (step < 2) {
                         step += 1
-                    } else {
-                        if (workerUrl.trim().startsWith("http") && deviceToken.trim().isNotEmpty()) {
-                            McpCloudConfigStore.savePairing(context, workerUrl, deviceToken)
-                            CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(context)
+                    } else if (!mcpState.isPaired && workerUrl.trim().isNotEmpty() && passphrase.trim().isNotEmpty()) {
+                        pairingBusy = true
+                        pairingStatus = null
+                        val urlInput = workerUrl
+                        val passInput = passphrase
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                McpCloudClient.autoPairWithPassphrase(context, urlInput, passInput)
+                            }
+                            pairingBusy = false
+                            if (res.ok) {
+                                passphrase = ""
+                                AiVaultStore.markSetupWizardCompleted(context, true)
+                                onFinish()
+                            } else {
+                                pairingStatus = res.error ?: "Auto-pairing failed."
+                            }
                         }
+                    } else {
                         AiVaultStore.markSetupWizardCompleted(context, true)
                         onFinish()
                     }

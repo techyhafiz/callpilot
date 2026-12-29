@@ -37,11 +37,14 @@ object BridgeGuideOverlay {
     @SuppressLint("StaticFieldLeak")
     private var cancelButtonView: TextView? = null
 
+    private var currentParams: WindowManager.LayoutParams? = null
+
     fun showOrUpdate(
         context: Context,
         title: String,
         message: String,
         onCancel: () -> Unit,
+        anchorBottom: Boolean = true,
     ) {
         val appCtx = context.applicationContext
         mainHandler.post {
@@ -53,6 +56,7 @@ object BridgeGuideOverlay {
                 titleView?.text = title
                 messageView?.text = message
                 cancelButtonView?.setOnClickListener { onCancel() }
+                applyGravity(appCtx, wm, existing, anchorBottom)
                 return@post
             }
 
@@ -74,16 +78,49 @@ object BridgeGuideOverlay {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = dp(appCtx, 40)
+                gravity = (if (anchorBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+                y = dp(appCtx, if (anchorBottom) 28 else 36)
             }
 
             runCatching {
                 wm.addView(card, params)
                 rootView = card
+                currentParams = params
             }.onFailure {
                 clearRefs()
             }
+        }
+    }
+
+    /**
+     * Moves the floating guide card to the opposite vertical half of the screen so it never
+     * covers or intercepts accessibility gestures targeting [avoidYCenterPx].
+     */
+    fun dodgeTargetY(context: Context, avoidYCenterPx: Int) {
+        val appCtx = context.applicationContext
+        mainHandler.post {
+            val view = rootView ?: return@post
+            if (!view.isAttachedToWindow) return@post
+            val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            val screenHeight = appCtx.resources.displayMetrics.heightPixels
+            val placeAtBottom = avoidYCenterPx < (screenHeight / 2)
+            applyGravity(appCtx, wm, view, placeAtBottom)
+        }
+    }
+
+    private fun applyGravity(
+        appCtx: Context,
+        wm: WindowManager,
+        view: LinearLayout,
+        anchorBottom: Boolean,
+    ) {
+        val params = currentParams ?: return
+        val desiredGravity = (if (anchorBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+        val desiredY = dp(appCtx, if (anchorBottom) 28 else 36)
+        if (params.gravity != desiredGravity || params.y != desiredY) {
+            params.gravity = desiredGravity
+            params.y = desiredY
+            runCatching { wm.updateViewLayout(view, params) }
         }
     }
 
@@ -204,6 +241,7 @@ object BridgeGuideOverlay {
         titleView = null
         messageView = null
         cancelButtonView = null
+        currentParams = null
     }
 
     private fun dp(context: Context, value: Int): Int {

@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,18 +72,20 @@ fun McpCloudLinkSheetContent(
 
     LaunchedEffect(Unit) {
         McpCloudConfigStore.ensureLoaded(context)
-        CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(context)
+        if (mcpState.isPaired) {
+            CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(context)
+        }
     }
 
     var workerUrl by remember(mcpState.workerUrl) { mutableStateOf(mcpState.workerUrl) }
-    var deviceToken by remember(mcpState.deviceToken) { mutableStateOf(mcpState.deviceToken) }
-    var showToken by remember { mutableStateOf(false) }
+    var passphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val badgeText = when {
         mcpState.isReadyForPush -> "Push Ready"
-        mcpState.isPaired -> "Paired (No FCM token yet)"
+        mcpState.isPaired -> "Paired"
         else -> "Not Linked"
     }
     val badgeBg = when {
@@ -101,6 +103,7 @@ fun McpCloudLinkSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -122,7 +125,7 @@ fun McpCloudLinkSheetContent(
         }
 
         Text(
-            text = "Connect CallPilot to your Cloudflare MCP Worker so ChatGPT, Meta Muse, or Gemini can initialize and manage your call policies with zero idle battery drain.",
+            text = "Enter your Cloudflare MCP Worker URL and Admin Passphrase — CallPilot automatically fetches the pairing token and links itself.",
             style = RelayTextTokens.bodyMd,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -173,17 +176,17 @@ fun McpCloudLinkSheetContent(
         )
 
         OutlinedTextField(
-            value = deviceToken,
-            onValueChange = { deviceToken = it },
-            label = { Text("Device Pairing Token (from /pair)") },
-            placeholder = { Text("cpdev_...") },
+            value = passphrase,
+            onValueChange = { passphrase = it },
+            label = { Text("Admin Passphrase") },
+            placeholder = { Text("Enter your private passphrase") },
             singleLine = true,
-            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
-                IconButton(onClick = { showToken = !showToken }) {
+                IconButton(onClick = { showPassphrase = !showPassphrase }) {
                     Icon(
-                        imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (showToken) "Hide token" else "Show token",
+                        imageVector = if (showPassphrase) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (showPassphrase) "Hide passphrase" else "Show passphrase",
                     )
                 }
             },
@@ -206,18 +209,21 @@ fun McpCloudLinkSheetContent(
         }
 
         Button(
-            enabled = !busy && workerUrl.trim().startsWith("http") && deviceToken.trim().isNotEmpty(),
+            enabled = !busy && workerUrl.trim().isNotEmpty() && passphrase.trim().isNotEmpty(),
             onClick = {
                 busy = true
                 statusMessage = null
+                val urlInput = workerUrl
+                val passInput = passphrase
                 scope.launch {
-                    McpCloudConfigStore.savePairing(context, workerUrl, deviceToken)
-                    CallPilotFirebaseMessagingService.refreshAndRegisterTokenAsync(context)
-                    val res = withContext(Dispatchers.IO) { McpCloudClient.registerDevice(context) }
-                    statusMessage = if (res.ok) {
-                        "Paired & registered with Cloudflare MCP."
+                    val res = withContext(Dispatchers.IO) {
+                        McpCloudClient.autoPairWithPassphrase(context, urlInput, passInput)
+                    }
+                    if (res.ok) {
+                        passphrase = ""
+                        statusMessage = "Auto-paired & registered with Cloudflare MCP."
                     } else {
-                        "Saved pairing. ${res.error.orEmpty()}"
+                        statusMessage = res.error ?: "Pairing failed."
                     }
                     busy = false
                 }
@@ -230,7 +236,7 @@ fun McpCloudLinkSheetContent(
             } else {
                 Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Save & Link Phone")
+                Text(if (mcpState.isPaired) "Re-Pair Automatically" else "Connect & Auto-Pair")
             }
         }
 
@@ -268,8 +274,7 @@ fun McpCloudLinkSheetContent(
                     enabled = !busy,
                     onClick = {
                         McpCloudConfigStore.clearPairing(context)
-                        workerUrl = ""
-                        deviceToken = ""
+                        passphrase = ""
                         statusMessage = "Unlinked from Cloudflare MCP."
                     },
                     modifier = Modifier.heightIn(min = 44.dp),
@@ -281,7 +286,6 @@ fun McpCloudLinkSheetContent(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
         TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
             Icon(Icons.Outlined.CheckCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))

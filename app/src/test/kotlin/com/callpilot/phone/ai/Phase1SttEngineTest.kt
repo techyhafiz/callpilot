@@ -221,9 +221,35 @@ class Phase1SttEngineTest {
         assertEquals("192.168.1.3", ep?.host)
         assertEquals(41234, ep?.port)
 
-        // Spaced 6-digit code format is also supported.
+        // Spaced, labeled, hyphenated, and 6-box single-digit codes + split IP/port nodes are supported.
         val spaced = BridgeAutoSetupParser.extractPairingInfo(listOf("192.168.1.3:40012", "123 456"))
         assertEquals("123456", spaced?.code)
+
+        val labeledHyphen = BridgeAutoSetupParser.extractPairingInfo(
+            listOf("Wi-Fi pairing code: 987-654", "IP address & Port", "192.168.1.2", ":39811"),
+        )
+        assertEquals("987654", labeledHyphen?.code)
+        assertEquals("192.168.1.2", labeledHyphen?.host)
+        assertEquals(39811, labeledHyphen?.port)
+
+        val sixBoxes = BridgeAutoSetupParser.extractPairingInfo(
+            listOf("Pair with device", "4", "8", "2", "9", "1", "7", "192.168.1.2 : 41900"),
+        )
+        assertEquals("482917", sixBoxes?.code)
+        assertEquals(41900, sixBoxes?.port)
+
+        // Realme/ColorOS detail screen detection works even when Wireless Debugging is OFF (sub-rows hidden),
+        // without falsely matching the Developer options list.
+        assertTrue(
+            BridgeAutoSetupParser.isWirelessDebuggingDetailScreen(
+                listOf("Wireless debugging", "Debug mode when Wi-Fi is connected"),
+            ),
+        )
+        assertFalse(
+            BridgeAutoSetupParser.isWirelessDebuggingDetailScreen(
+                listOf("Developer options", "USB debugging", "Wireless debugging", "Debug mode when Wi-Fi is connected"),
+            ),
+        )
 
         // OEM labels match ColorOS / AOSP / Samsung cleanly without false positives on Android Version.
         assertTrue(BridgeAutoSetupParser.isVersionSubmenuLabel("Version"))

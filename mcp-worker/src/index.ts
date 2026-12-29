@@ -127,7 +127,33 @@ async function handleDefaultRoute(request: Request, env: EnvWithOAuth): Promise<
   const origin = `${url.protocol}//${url.host}`;
 
   if (url.pathname === "/health") {
-    return Response.json({ ok: true, service: "callpilot-mcp" });
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  if (url.pathname === "/api/pair/auto" && request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { passphrase?: string };
+    const passphrase = String(body.passphrase ?? "");
+    const expected = env.ADMIN_PASSPHRASE?.trim() ?? "";
+    if (!expected || !timingSafeEqual(passphrase, expected)) {
+      return Response.json(
+        { ok: false, error: "Invalid admin passphrase." },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const stub = getBridgeStub(env);
+    const rotRes = await stub.fetch("https://bridge.internal/internal/pair/rotate", {
+      method: "POST",
+    });
+    const { token } = (await rotRes.json()) as { token: string };
+    return Response.json(
+      {
+        ok: true,
+        worker_url: origin,
+        mcp_url: `${origin}/mcp`,
+        device_token: token,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   if (url.pathname.startsWith("/api/device/")) {
@@ -201,29 +227,21 @@ async function handleDefaultRoute(request: Request, env: EnvWithOAuth): Promise<
     }
   }
 
-  // Phone Pairing UI (/pair)
+  // Private Phone Pairing UI (/pair) — ZERO device info exposed before passphrase verification
   if (url.pathname === "/pair") {
-    const stub = getBridgeStub(env);
-    const infoRes = await stub.fetch("https://bridge.internal/internal/info");
-    const info = (await infoRes.json()) as {
-      paired: boolean;
-      has_fcm_token: boolean;
-      device_name: string | null;
-      last_seen_ist: string | null;
-      pending_queue_count: number;
+    const privateHeaders = {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
     };
 
     if (request.method === "GET") {
       return new Response(
         renderPairPage({
           workerOrigin: origin,
-          paired: info.paired,
-          hasFcmToken: info.has_fcm_token,
-          deviceName: info.device_name,
-          lastSeenIst: info.last_seen_ist,
-          pendingCount: info.pending_queue_count,
+          authenticated: false,
         }),
-        { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+        { status: 200, headers: privateHeaders },
       );
     }
 
@@ -235,23 +253,29 @@ async function handleDefaultRoute(request: Request, env: EnvWithOAuth): Promise<
         return new Response(
           renderPairPage({
             workerOrigin: origin,
-            paired: info.paired,
-            hasFcmToken: info.has_fcm_token,
-            deviceName: info.device_name,
-            lastSeenIst: info.last_seen_ist,
-            pendingCount: info.pending_queue_count,
+            authenticated: false,
             error: "Invalid admin passphrase.",
           }),
-          { status: 401, headers: { "Content-Type": "text/html; charset=utf-8" } },
+          { status: 401, headers: privateHeaders },
         );
       }
-      const rotRes = await stub.fetch("https://bridge.internal/internal/pair/rotate", {
-        method: "POST",
-      });
+      const stub = getBridgeStub(env);
+      const [infoRes, rotRes] = await Promise.all([
+        stub.fetch("https://bridge.internal/internal/info"),
+        stub.fetch("https://bridge.internal/internal/pair/rotate", { method: "POST" }),
+      ]);
+      const info = (await infoRes.json()) as {
+        paired: boolean;
+        has_fcm_token: boolean;
+        device_name: string | null;
+        last_seen_ist: string | null;
+        pending_queue_count: number;
+      };
       const { token } = (await rotRes.json()) as { token: string };
       return new Response(
         renderPairPage({
           workerOrigin: origin,
+          authenticated: true,
           paired: true,
           hasFcmToken: info.has_fcm_token,
           deviceName: info.device_name,
@@ -259,15 +283,19 @@ async function handleDefaultRoute(request: Request, env: EnvWithOAuth): Promise<
           pendingCount: info.pending_queue_count,
           newToken: token,
         }),
-        { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+        { status: 200, headers: privateHeaders },
       );
     }
   }
 
-  return new Response(
-    `CallPilot Remote MCP Worker is running.\n- MCP Endpoint: ${origin}/mcp\n- Phone Pairing: ${origin}/pair\n- Health: ${origin}/health\n`,
-    { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } },
-  );
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
+    },
+  });
 }
 
 // Single-worker OAuthProvider pattern verified against @cloudflare/workers-oauth-provider@1.5.0

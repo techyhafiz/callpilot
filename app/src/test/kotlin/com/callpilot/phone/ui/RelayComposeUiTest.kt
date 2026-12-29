@@ -301,11 +301,20 @@ class RelayComposeUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Not Initialized Yet").assertIsDisplayed()
-        composeRule.onNodeWithText("Offline Busy").performClick()
+        composeRule.onNodeWithText("Disable CallPilot").assertIsDisplayed()
+        composeRule.onNodeWithText("Modes").assertIsDisplayed()
+        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed()
+        composeRule.onNodeWithText("Silent AI calls").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline Busy").assertDoesNotExist()
+        composeRule.onNodeWithText("Turn Off AI").assertDoesNotExist()
+        composeRule.onNodeWithText("Disable CallPilot").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Busy: ON").assertIsDisplayed()
-        assertEquals(listOf(AssistantMode.BUSY), modes)
+        composeRule.onNodeWithText("Enable CallPilot").assertIsDisplayed()
+        assertTrue(com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
+        assertEquals(listOf(AssistantMode.OFF), modes)
+        composeRule.onNodeWithText("Enable CallPilot").performClick()
+        composeRule.waitForIdle()
+        assertTrue(!com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
     }
 
     @Test
@@ -524,10 +533,15 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        // In-app Self Call was intentionally removed in favor of MCP status dashboard
+        // Compact status dashboard: Disable CallPilot on top, Modes below, 3-icon setup strip
         composeRule.onNodeWithText("Talk to Jarvis").assertDoesNotExist()
-        composeRule.onNodeWithText("Link MCP Worker").assertIsDisplayed()
-        composeRule.onNodeWithText("Offline Busy").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline Busy").assertDoesNotExist()
+        composeRule.onNodeWithText("Turn Off AI").assertDoesNotExist()
+        composeRule.onNodeWithText("Disable CallPilot").assertIsDisplayed()
+        composeRule.onNodeWithText("Modes").assertIsDisplayed()
+        composeRule.onNodeWithText("MCP").assertIsDisplayed()
+        composeRule.onNodeWithText("Bridge").assertIsDisplayed()
+        composeRule.onNodeWithText("Key").assertIsDisplayed()
     }
 
     @Test
@@ -1192,12 +1206,14 @@ class RelayComposeUiTest {
             }
             composeRule.waitForIdle()
 
-            // Status dashboard omits in-app Chat/Self Call/Memory editors and surfaces MCP health & schedules
+            // Status dashboard omits in-app Chat/Self Call/Memory editors and surfaces compact setup icons & schedules
             composeRule.onNodeWithContentDescription("Open full Jarvis chat").assertDoesNotExist()
             composeRule.onNodeWithText("Talk to Jarvis").assertDoesNotExist()
             composeRule.onAllNodesWithText("Jarvis").onFirst().assertIsDisplayed()
-            composeRule.onNodeWithText("MCP Cloud Link").assertIsDisplayed()
-            composeRule.onNodeWithText("Call Audio Bridge").assertIsDisplayed()
+            composeRule.onNodeWithText("Disable CallPilot").assertIsDisplayed()
+            composeRule.onNodeWithText("MCP").assertIsDisplayed()
+            composeRule.onNodeWithText("Bridge").assertIsDisplayed()
+            composeRule.onNodeWithText("Key").assertIsDisplayed()
             composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Mom"))
             composeRule.onNodeWithText("Mom").assertIsDisplayed()
         } finally {
@@ -1223,10 +1239,12 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("MCP Cloud Link").performClick()
+        composeRule.onNodeWithText("MCP").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("MCP Cloud Link").assertIsDisplayed()
         composeRule.onNodeWithText("Not Linked").assertIsDisplayed()
-        composeRule.onNodeWithText("Cloudflare MCP Worker", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Admin Passphrase").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect & Auto-Pair").assertIsDisplayed()
     }
 
     @Test
@@ -1340,9 +1358,9 @@ class RelayComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        // Settings lands on top basic AI toggles + 5 grouped categories (no direct Jarvis persona editors)
-        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed()
-        composeRule.onNodeWithText("Silent AI calls").assertIsDisplayed()
+        // Settings lands on 5 grouped categories (Jarvis unknown/silent switches live ONLY on Jarvis page)
+        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertDoesNotExist()
+        composeRule.onNodeWithText("Silent AI calls").assertDoesNotExist()
         composeRule.onNodeWithText("Connection & audio").assertIsDisplayed()
         composeRule.onNodeWithText("Contacts").assertIsDisplayed()
         composeRule.onNodeWithText("Appearance").assertIsDisplayed()
@@ -1457,6 +1475,9 @@ class RelayComposeUiTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("CallPilot Setup (3/3)").assertIsDisplayed()
             composeRule.onNodeWithText("Connect Your AI via MCP").assertIsDisplayed()
+            composeRule.onNodeWithText("Admin Passphrase").assertIsDisplayed()
+            composeRule.onNodeWithText("Connect & Auto-Pair").assertIsDisplayed()
+            composeRule.onNodeWithText("Device Pairing Token").assertDoesNotExist()
             composeRule.onNodeWithText("Finish Setup").performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 3_000L) { finished == 1 }
             assertTrue(AiVaultStore.setupWizardCompleted.value)
@@ -1788,24 +1809,31 @@ class RelayComposeUiTest {
             ),
         )
         try {
+            val selectedModes = mutableListOf<AssistantMode>()
             composeRule.setContent {
                 RelayTheme {
                     AssistantScreen(
                         uiState = DialerMainUiState(assistantMode = AssistantMode.BUSY),
                         onOpenSettings = {},
-                        onSelectMode = {},
+                        onSelectMode = { selectedModes.add(it) },
                     )
                 }
             }
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithText("Modes").assertIsDisplayed()
             composeRule.onAllNodesWithText("Busy Mode").onFirst().assertIsDisplayed()
-            composeRule.onNodeWithText("Turn Off AI").performClick()
+            composeRule.onNodeWithText("Off").assertIsDisplayed()
+            composeRule.onNodeWithText("Disable CallPilot").performClick()
             composeRule.waitForIdle()
             assertTrue(com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
-            composeRule.onNodeWithText("Resume AI").assertIsDisplayed().performClick()
+            composeRule.onNodeWithText("Enable CallPilot").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             assertTrue(!com.callpilot.phone.ai.policy.CallPolicyStore.state.value.globalAiPaused)
+            composeRule.onNodeWithText("Off").performClick()
+            composeRule.waitForIdle()
+            assertTrue(com.callpilot.phone.ai.policy.CallPolicyStore.state.value.policies.none { it.active })
+            assertTrue(AssistantMode.OFF in selectedModes)
         } finally {
             com.callpilot.phone.ai.policy.CallPolicyStore.resetForTests(app)
         }
@@ -2426,10 +2454,14 @@ class RelayComposeUiTest {
         showAssistant = true
         composeRule.waitForIdle()
 
-        // Must open Call Bridge Setup and consume trigger cleanly
+        // Must open minimal Call Audio & Key sheet (NO legacy persona/Groq/Indic clutter) and consume trigger cleanly
         assertEquals(0L, bridgeTrigger.value)
+        composeRule.onNodeWithText("Call Audio & Key").assertIsDisplayed()
         composeRule.onNodeWithText("CallPilot Call Bridge").assertIsDisplayed()
         composeRule.onNodeWithText("Auto-Setup Call Bridge (Guided)").assertIsDisplayed()
+        composeRule.onNodeWithText("Gemini API Key").assertIsDisplayed()
+        composeRule.onNodeWithText("Personality").assertDoesNotExist()
+        composeRule.onNodeWithText("IndicConformer", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -2561,68 +2593,33 @@ class RelayComposeUiTest {
     }
 
     @Test
-    fun settingsRootExposesTopLayerToggleForJarvisUnknownCalls() {
-        var jarvisUnknownEnabled by mutableStateOf(false)
-        composeRule.setContent {
-            RelayTheme {
-                PhonexaSettingsScreen(
-                    snapshot = SettingsUiSnapshot(
-                        jarvisAutoAnswerUnknownCalls = jarvisUnknownEnabled,
-                    ),
-                    onBack = {},
-                    onSetDefaultDialer = {},
-                    onEnableCallScreening = {},
-                    onOpenCallingAccounts = {},
-                    onToggleBlock140 = {},
-                    onToggleBlockUnknown = {},
-                    onToggleBlockHidden = {},
-                    onOpenManageBlocked = {},
-                    onToggleShowHomeActionInbox = {},
-                    onToggleShowHomeFavorites = {},
-                    onToggleShowJarvisModeBar = {},
-                    onToggleOpenDialpadAtLaunch = {},
-                    onToggleGroupSubsequentCalls = {},
-                    onToggleShowCallConfirmation = {},
-                    onToggleDisableSwipeToAnswer = {},
-                    onToggleAlwaysShowFullscreen = {},
-                    onToggleMaxVolumeIncoming = {},
-                    onToggleVibrateOnConnect = {},
-                    onToggleVibrateOnDisconnect = {},
-                    onToggleDialpadVibration = {},
-                    onToggleDialpadBeeps = {},
-                    onToggleDisableProximity = {},
-                    onToggleCallVolumeHeartbeat = {},
-                    onToggleFormatPhoneNumbers = {},
-                    onToggleStartNameWithSurname = {},
-                    onToggleFrequentShortcuts = {},
-                    onPickOnContactClick = {},
-                    onPickContactNameFormat = {},
-                    onPickDefaultContactAccount = {},
-                    onSyncGoogleContacts = {},
-                    onOpenSpeedDial = {},
-                    onOpenCallRecordingSetup = {},
-                    onOpenSavedRecordings = {},
-                    onOpenAiDictionary = {},
-                    onExportContacts = {},
-                    onImportContacts = {},
-                    onExportCallHistory = {},
-                    onImportCallHistory = {},
-                    onOpenDateTimeFormat = {},
-                    onOpenLanguageSettings = {},
-                    onToggleUseEnglish = {},
-                    onPinJarvisWidget = {},
-                    onPinInboxWidget = {},
-                    onRerunSetupWizard = {},
-                    onStartMicTest = {},
-                    onPickWavForTest = {},
-                    onToggleJarvisUnknownCalls = { jarvisUnknownEnabled = it },
-                )
+    fun jarvisScreenExposesUnknownAndSilentTogglesWhileSettingsOmitsThem() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val cfg = com.callpilot.phone.helpers.Config.newInstance(app)
+        val origUnknown = cfg.jarvisAutoAnswerUnknownCalls
+        val origSilent = cfg.silentAiCallsByDefault
+        cfg.jarvisAutoAnswerUnknownCalls = false
+        cfg.silentAiCallsByDefault = false
+        try {
+            composeRule.setContent {
+                RelayTheme {
+                    AssistantScreen(
+                        uiState = DialerMainUiState(assistantMode = AssistantMode.OFF),
+                        onOpenSettings = {},
+                        onSelectMode = {},
+                    )
+                }
             }
-        }
-        composeRule.waitForIdle()
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertTrue(jarvisUnknownEnabled)
+            composeRule.onNodeWithText("Let Jarvis handle unknown calls").assertIsDisplayed().performClick()
+            composeRule.onNodeWithText("Silent AI calls").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            assertTrue(cfg.jarvisAutoAnswerUnknownCalls)
+            assertTrue(cfg.silentAiCallsByDefault)
+        } finally {
+            cfg.jarvisAutoAnswerUnknownCalls = origUnknown
+            cfg.silentAiCallsByDefault = origSilent
+        }
     }
 }

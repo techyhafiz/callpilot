@@ -100,15 +100,16 @@ export function renderAuthorizePage(opts: {
 
 export function renderPairPage(opts: {
   workerOrigin: string;
-  paired: boolean;
-  hasFcmToken: boolean;
-  deviceName: string | null;
-  lastSeenIst: string | null;
-  pendingCount: number;
+  authenticated: boolean;
+  paired?: boolean;
+  hasFcmToken?: boolean;
+  deviceName?: string | null;
+  lastSeenIst?: string | null;
+  pendingCount?: number;
   newToken?: string;
   error?: string;
 }): string {
-  const pairUri = opts.newToken
+  const pairUri = opts.authenticated && opts.newToken
     ? `callpilot-mcp://pair?url=${encodeURIComponent(opts.workerOrigin)}&token=${encodeURIComponent(opts.newToken)}`
     : null;
   return `<!doctype html>
@@ -116,40 +117,42 @@ export function renderPairPage(opts: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Pair CallPilot Phone</title>
+  <meta name="robots" content="noindex,nofollow" />
+  <title>CallPilot Private Pairing</title>
   <style>${BASE_STYLES}</style>
 </head>
 <body>
   <main class="card">
-    <span class="badge">CallPilot Device Pairing</span>
-    <h1>Link Your Android Phone</h1>
-    <p>Generate a private Device Token and paste it into <strong>CallPilot → Settings → Connection &amp; Call Audio → MCP Cloud Link</strong>.</p>
-    <div class="box">
-      <div><strong>MCP Server URL (for ChatGPT / Meta Muse):</strong><br/><code>${escapeHtml(opts.workerOrigin)}/mcp</code></div>
-      <hr style="border:none;border-top:1px solid #e2e8f0;margin:10px 0" />
-      <div><strong>Phone Paired:</strong> ${opts.paired ? "Yes" : "Not yet"}</div>
-      <div><strong>FCM Push Ready:</strong> ${opts.hasFcmToken ? "Yes" : "Waiting for phone registration"}</div>
-      ${opts.deviceName ? `<div><strong>Device:</strong> ${escapeHtml(opts.deviceName)}</div>` : ""}
-      ${opts.lastSeenIst ? `<div><strong>Last Seen (IST):</strong> ${escapeHtml(opts.lastSeenIst)}</div>` : ""}
-      <div><strong>Pending Offline Queue:</strong> ${opts.pendingCount}</div>
-    </div>
+    <span class="badge">Private Endpoint</span>
+    <h1>Owner Verification</h1>
+    <p>Sign in with your Admin Passphrase to pair a device. No device details are exposed before authentication.</p>
     ${opts.error ? `<div class="err">${escapeHtml(opts.error)}</div>` : ""}
     ${
-      opts.newToken
+      opts.authenticated
+        ? `<div class="box">
+            <div><strong>MCP Server URL:</strong><br/><code>${escapeHtml(opts.workerOrigin)}/mcp</code></div>
+            <hr style="border:none;border-top:1px solid #e2e8f0;margin:10px 0" />
+            <div><strong>Phone Paired:</strong> ${opts.paired ? "Yes" : "Not yet"}</div>
+            <div><strong>FCM Push Ready:</strong> ${opts.hasFcmToken ? "Yes" : "Waiting for phone registration"}</div>
+            ${opts.deviceName ? `<div><strong>Device:</strong> ${escapeHtml(opts.deviceName)}</div>` : ""}
+            ${opts.lastSeenIst ? `<div><strong>Last Seen (IST):</strong> ${escapeHtml(opts.lastSeenIst)}</div>` : ""}
+            <div><strong>Pending Offline Queue:</strong> ${opts.pendingCount ?? 0}</div>
+          </div>`
+        : ""
+    }
+    ${
+      opts.authenticated && opts.newToken
         ? `<div class="ok">
-            <strong>New Device Token (shown once — copy now):</strong><br/>
+            <strong>New Device Token (shown once):</strong><br/>
             <code>${escapeHtml(opts.newToken)}</code><br/><br/>
-            <strong>Worker URL:</strong><br/>
-            <code>${escapeHtml(opts.workerOrigin)}</code><br/><br/>
-            <strong>Pairing URI (tap on phone):</strong><br/>
             <a href="${escapeHtml(pairUri ?? "")}" style="color:#0f766e;font-weight:600">Open in CallPilot</a>
           </div>`
         : ""
     }
     <form method="POST" action="/pair">
       <label for="passphrase">Admin Passphrase</label>
-      <input id="passphrase" name="passphrase" type="password" required placeholder="Enter your private passphrase" />
-      <button type="submit" class="primary" style="width:100%">Generate / Rotate Device Token</button>
+      <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required autofocus placeholder="Enter your private passphrase" />
+      <button type="submit" class="primary" style="width:100%">Verify &amp; Pair Device</button>
     </form>
   </main>
 </body>

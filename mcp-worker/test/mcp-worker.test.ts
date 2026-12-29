@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { describe, expect, it } from "vitest";
+import { renderPairPage } from "../src/auth-ui.js";
 import {
   CallPilotBridgeEngine,
   type BridgeStoreAdapter,
@@ -450,5 +451,23 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
       result: { structuredContent: { discarded: number; remaining: number } };
     }).result.structuredContent;
     expect(discSc).toEqual({ delivery_status: "EXECUTED_ON_CLOUD", discarded: 1, remaining: 0 });
+  });
+
+  it("never exposes device info or tokens on unauthenticated /pair page", () => {
+    const publicHtml = renderPairPage({
+      workerOrigin: "https://callpilot.example.workers.dev",
+      authenticated: false,
+      paired: true,
+      hasFcmToken: true,
+      deviceName: "realme RMX3870",
+      lastSeenIst: "2026-12-29T20:52:01+05:30",
+      pendingCount: 3,
+      newToken: "cpdev_secret_should_not_appear",
+    });
+    expect(publicHtml).not.toContain("RMX3870");
+    expect(publicHtml).not.toContain("Phone Paired");
+    expect(publicHtml).not.toContain("FCM Push Ready");
+    expect(publicHtml).not.toContain("cpdev_secret_should_not_appear");
+    expect(publicHtml).not.toContain("callpilot.example.workers.dev/mcp");
   });
 });

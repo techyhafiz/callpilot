@@ -81,7 +81,7 @@ import com.callpilot.phone.extensions.config
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.mcp.McpCloudConfigStore
 import com.callpilot.phone.ai.stt.IndicConformerManager
-import com.callpilot.phone.ui.ai.AiSetupAndPersonaSheetContent
+import com.callpilot.phone.ui.ai.CallBridgeAndKeySheetContent
 import com.callpilot.phone.ui.ai.McpCloudLinkSheetContent
 import com.callpilot.phone.ui.components.RelayModalBottomSheet
 import com.callpilot.phone.ui.components.relayTopBarInsets
@@ -329,35 +329,6 @@ fun PhonexaSettingsScreen(
                             SettingsGroupPage.APPEARANCE,
                         )
                         val needle = query.trim().lowercase()
-                        val basicToggleMatch = needle.isEmpty() ||
-                            needle.split(' ').all { word ->
-                                "jarvis unknown unsaved calls auto answer screen handle silent mute ai".contains(word)
-                            }
-                        if (basicToggleMatch) {
-                            item("jarvis_unknown_calls_top") {
-                                var silentByDefault by remember { mutableStateOf(context.config.silentAiCallsByDefault) }
-                                PilotGroup {
-                                    SettingsSwitchRow(
-                                        icon = Icons.Outlined.AutoAwesome,
-                                        title = "Let Jarvis handle unknown calls",
-                                        subtitle = "Auto-answer unsaved numbers after 3s, even when no mode is active",
-                                        checked = snapshot.jarvisAutoAnswerUnknownCalls,
-                                        onCheckedChange = onToggleJarvisUnknownCalls,
-                                    )
-                                    SettingsDivider()
-                                    SettingsSwitchRow(
-                                        icon = Icons.Outlined.MicOff,
-                                        title = "Silent AI calls",
-                                        subtitle = "Mute phone speaker/earpiece while Jarvis handles calls",
-                                        checked = silentByDefault,
-                                        onCheckedChange = { enabled ->
-                                            silentByDefault = enabled
-                                            context.config.silentAiCallsByDefault = enabled
-                                        },
-                                    )
-                                }
-                            }
-                        }
                         val results = pages.filter { it.matches(needle) }
                         if (needle.isNotEmpty()) {
                             val shortcuts = listOf<Pair<String, () -> Unit>>(
@@ -377,7 +348,7 @@ fun PhonexaSettingsScreen(
                                     }
                                 }
                             }
-                            if (shortcuts.isEmpty() && results.isEmpty() && !basicToggleMatch) item("empty") {
+                            if (shortcuts.isEmpty() && results.isEmpty()) item("empty") {
                                 Text("No matching settings", Modifier.padding(16.dp), style = RelayTextTokens.bodyLg)
                             }
                         }
@@ -810,25 +781,10 @@ fun PhonexaSettingsScreen(
     if (showAiSetupSheet) {
         RelayModalBottomSheet(
             onDismissRequest = { showAiSetupSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
-            AiSetupAndPersonaSheetContent(
-                settings = aiSettings,
-                aiState = aiState,
-                indicState = indicState,
-                onToggleGroqRescue = { enabled -> AiCallSessionManager.setGroqRescueEnabled(context, enabled) },
-                onToggleIndicHindi = { enabled -> AiCallSessionManager.setIndicHindiEnabled(context, enabled) },
-                onDownloadIndic = { IndicConformerManager.startDownload(context) },
-                onCancelIndicDownload = { IndicConformerManager.cancelDownload(context) },
-                onDeleteIndic = { IndicConformerManager.deleteModel(context) },
-                onSaveKeys = { gemKey, groqKey -> AiSettingsStore.updateApiKeys(context, gemKey, groqKey) },
-                onSavePersona = { name, owner, voice, inst ->
-                    AiSettingsStore.updatePersona(context, name, owner, voice, inst)
-                    AiVaultStore.updateActivePersonaVoice(context, voice)
-                },
-                onDismiss = { showAiSetupSheet = false },
-                initialFocusPersona = false,
-            )
+            CallBridgeAndKeySheetContent(onDismiss = { showAiSetupSheet = false })
         }
     }
 }

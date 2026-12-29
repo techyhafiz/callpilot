@@ -1,17 +1,36 @@
 package com.callpilot.phone.ai.bridge
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Automated Settings navigator for Phonexa's guided Call Bridge Auto-Setup.
+ * Automated Settings navigator for CallPilot's guided Call Bridge Auto-Setup.
  * Immediately returns without scanning or inspecting any screen whenever
  * [BridgeAutoSetupController.isSessionActive] is `false`.
+ *
+ * Hardened for Realme UI / ColorOS, AOSP, OneUI, and MIUI:
+ * - Scans ALL interactive windows (top-layer dialogs first) so pairing/allow dialogs are never
+ *   missed even when an overlay is active or ColorOS hosts dialogs in separate windows.
+ * - Extracts 6-digit pairing code + pairing IP:port per-window first so the pairing port is never
+ *   confused with the connect port on the Wireless debugging screen behind the dialog.
+ * - Detects Wireless debugging detail screens even when the toggle is OFF and ColorOS hides
+ *   sub-items ("Pair device with pairing code", "Paired devices").
+ * - Uses [dispatchGesture] center-tap fallback (with overlay dodging) if ColorOS custom switches
+ *   or rows ignore Accessibility `ACTION_CLICK`.
  */
 class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
+
+    private data class WindowSnapshot(
+        val root: AccessibilityNodeInfo,
+        val nodes: List<AccessibilityNodeInfo>,
+        val texts: List<String>,
+    )
 
     companion object {
         @Volatile
@@ -23,6 +42,9 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var lastToggleAtMs: Long = 0L
+
+        @Volatile
+        private var switchClickAttempts: Int = 0
 
         @Volatile
         private var tappedVersionSubmenu: Boolean = false
@@ -37,13 +59,18 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
         private var instance: PhonexaBridgeSetupAccessibilityService? = null
 
         @Volatile
-        private var pairingClickSent: Boolean = false
+        private var lastPairingClickAtMs: Long = 0L
+
+        @Volatile
+        private var pairingClickAttempts: Int = 0
 
         fun resetStepState() {
             tappedVersionSubmenu = false
             devOptionsScrollAttempts = 0
             wirelessDetailScrollAttempts = 0
-            pairingClickSent = false
+            switchClickAttempts = 0
+            pairingClickAttempts = 0
+            lastPairingClickAtMs = 0L
             lastActionAtMs = 0L
             lastToggleAtMs = 0L
         }
@@ -51,15 +78,14 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
         fun requestRescan(resetPairingClick: Boolean = true) {
             if (!BridgeAutoSetupController.isSessionActive) return
             if (resetPairingClick) {
-                pairingClickSent = false
+                pairingClickAttempts = 0
+                lastPairingClickAtMs = 0L
                 wirelessDetailScrollAttempts = 0
             }
-            lastActionAtMs = 0L
             Handler(Looper.getMainLooper()).post {
                 val svc = instance ?: return@post
                 if (!BridgeAutoSetupController.isSessionActive) return@post
-                val root = runCatching { svc.rootInActiveWindow }.getOrNull() ?: return@post
-                svc.inspectAndAct(root, System.currentTimeMillis())
+                svc.inspectAndAct(System.currentTimeMillis(), allowThrottledActions = true)
             }
         }
     }
@@ -88,28 +114,75 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!BridgeAutoSetupController.isSessionActive) return
 
+        // Ignore events originating from our own floating guide overlay or app.
         val pkg = event?.packageName?.toString().orEmpty()
-        if (pkg.isNotEmpty() && !pkg.contains("settings", ignoreCase = true)) return
+        if (pkg.isNotEmpty() && pkg == applicationContext.packageName) return
 
-        val root = rootInActiveWindow ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastActionAtMs < 550L) return
-
-        inspectAndAct(root, now)
+        inspectAndAct(System.currentTimeMillis(), allowThrottledActions = false)
     }
 
-    private fun inspectAndAct(root: AccessibilityNodeInfo, now: Long) {
-        val allNodes = collectNodes(root)
-        val allTexts = allNodes.mapNotNull { n ->
-            n.text?.toString()?.takeIf { it.isNotBlank() }
-                ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-        }
+    private fun inspectAndAct(now: Long, allowThrottledActions: Boolean) {
+        val snapshots = collectWindowSnapshots()
+        if (snapshots.isEmpty()) return
 
         when (BridgeAutoSetupController.state.value.phase) {
-            AutoSetupPhase.WAITING_DEV_OPTIONS -> handleWaitingDevOptions(allNodes, allTexts, now)
-            AutoSetupPhase.NAVIGATING_WIRELESS_DEBUG -> handleWirelessDebugNavigation(root, allNodes, allTexts, now)
+            AutoSetupPhase.WAITING_DEV_OPTIONS -> {
+                val allNodes = snapshots.flatMap { it.nodes }
+                val allTexts = snapshots.flatMap { it.texts }
+                if (allowThrottledActions || now - lastActionAtMs >= 450L) {
+                    handleWaitingDevOptions(allNodes, allTexts, now)
+                }
+            }
+            AutoSetupPhase.NAVIGATING_WIRELESS_DEBUG -> {
+                handleWirelessDebugNavigation(snapshots, now, allowThrottledActions)
+            }
             else -> Unit
         }
+    }
+
+    private fun collectWindowSnapshots(): List<WindowSnapshot> {
+        val ownPkg = applicationContext.packageName
+        val roots = ArrayList<AccessibilityNodeInfo>(6)
+        val seenWindowIds = HashSet<Int>()
+
+        // Scan highest-layer (foreground dialog) windows first so AlertDialogs take priority.
+        val interactiveWindows = runCatching { this.windows }.getOrNull().orEmpty()
+            .sortedByDescending { it.layer }
+
+        for (win in interactiveWindows) {
+            val root = runCatching { win.root }.getOrNull() ?: continue
+            val rootPkg = root.packageName?.toString().orEmpty()
+            if (rootPkg == ownPkg) continue
+            if (seenWindowIds.add(root.windowId)) {
+                roots.add(root)
+            }
+        }
+
+        val activeRoot = runCatching { this.rootInActiveWindow }.getOrNull()
+        if (activeRoot != null) {
+            val rootPkg = activeRoot.packageName?.toString().orEmpty()
+            if (rootPkg != ownPkg && seenWindowIds.add(activeRoot.windowId)) {
+                roots.add(0, activeRoot)
+            }
+        }
+
+        return roots.mapNotNull { root ->
+            val nodes = collectNodes(root)
+            if (nodes.isEmpty()) return@mapNotNull null
+            val texts = extractNodeTexts(nodes)
+            WindowSnapshot(root = root, nodes = nodes, texts = texts)
+        }
+    }
+
+    private fun extractNodeTexts(nodes: List<AccessibilityNodeInfo>): List<String> {
+        val out = ArrayList<String>(nodes.size)
+        for (n in nodes) {
+            val txt = n.text?.toString()?.trim()
+            val desc = n.contentDescription?.toString()?.trim()
+            if (!txt.isNullOrEmpty()) out.add(txt)
+            if (!desc.isNullOrEmpty() && desc != txt) out.add(desc)
+        }
+        return out
     }
 
     private fun handleWaitingDevOptions(
@@ -145,68 +218,94 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
     }
 
     private fun handleWirelessDebugNavigation(
-        root: AccessibilityNodeInfo,
-        nodes: List<AccessibilityNodeInfo>,
-        texts: List<String>,
+        snapshots: List<WindowSnapshot>,
         now: Long,
+        allowThrottledActions: Boolean,
     ) {
-        // Priority 1: Handle "Allow wireless debugging on this network?" dialog.
-        if (BridgeAutoSetupParser.isAllowWirelessDialog(texts)) {
-            val alwaysAllowNode = nodes.firstOrNull { n ->
-                val txt = n.text?.toString().orEmpty()
-                BridgeAutoSetupParser.isAlwaysAllowCheckboxLabel(txt)
-            }
-            if (alwaysAllowNode != null) {
-                val checkable = findCheckable(alwaysAllowNode)
-                if (checkable != null && !checkable.isChecked) {
-                    if (checkable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        lastActionAtMs = now
-                        return
-                    }
-                }
-            }
-            val allowBtn = nodes.firstOrNull { n ->
-                val txt = n.text?.toString().orEmpty()
-                n.isClickable && BridgeAutoSetupParser.isAllowButtonLabel(txt)
-            }
-            if (allowBtn != null && allowBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                lastActionAtMs = now
-                lastToggleAtMs = now
+        // Priority 1 (UNTHROTTLED): Capture 6-digit pairing code + IP:port from a single dialog
+        // window FIRST so we strictly use the dialog's pairing port (not the background connect port).
+        for (snap in snapshots) {
+            val pairingInfo = BridgeAutoSetupParser.extractPairingInfo(snap.texts)
+            if (pairingInfo != null) {
+                BridgeAutoSetupController.onPairingCaptured(applicationContext, pairingInfo)
                 return
             }
         }
 
-        // Priority 2: Capture 6-digit pairing code + IP:port if the pairing dialog is visible.
-        val pairingInfo = BridgeAutoSetupParser.extractPairingInfo(texts)
-        if (pairingInfo != null) {
-            BridgeAutoSetupController.onPairingCaptured(applicationContext, pairingInfo)
+        // Priority 2 (UNTHROTTLED): Handle "Allow wireless debugging on this network?" dialog.
+        for (snap in snapshots) {
+            if (BridgeAutoSetupParser.isAllowWirelessDialog(snap.texts)) {
+                if (now - lastActionAtMs < 350L && !allowThrottledActions) return
+                val alwaysAllowNode = snap.nodes.firstOrNull { n ->
+                    val txt = n.text?.toString().orEmpty()
+                    BridgeAutoSetupParser.isAlwaysAllowCheckboxLabel(txt)
+                }
+                if (alwaysAllowNode != null) {
+                    val checkable = findCheckable(alwaysAllowNode)
+                    if (checkable != null && !checkable.isChecked) {
+                        if (clickNodeOrGesture(checkable)) {
+                            lastActionAtMs = now
+                            return
+                        }
+                    }
+                }
+                val allowBtn = snap.nodes.firstOrNull { n ->
+                    val txt = n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }
+                    BridgeAutoSetupParser.isAllowButtonLabel(txt)
+                }
+                if (allowBtn != null && clickNodeOrGesture(allowBtn)) {
+                    lastActionAtMs = now
+                    lastToggleAtMs = now
+                    return
+                }
+            }
+        }
+
+        // Fallback pairing extraction across merged foreground windows if an OEM splits dialog nodes.
+        val allTexts = snapshots.flatMap { it.texts }
+        val mergedPairing = BridgeAutoSetupParser.extractPairingInfo(allTexts)
+        if (mergedPairing != null) {
+            BridgeAutoSetupController.onPairingCaptured(applicationContext, mergedPairing)
             return
         }
 
-        // Priority 3: Check if we are inside the Wireless debugging detail screen.
-        val onWirelessDetailScreen = texts.any { raw ->
-            val t = raw.lowercase()
-            t.contains("pair device with pairing code") ||
-                t.contains("pair using qr code") ||
-                t.contains("use wireless debugging") ||
-                t.contains("ip address & port") ||
-                t.contains("paired devices")
-        }
+        if (!allowThrottledActions && now - lastActionAtMs < 450L) return
 
-        if (onWirelessDetailScreen) {
+        // Choose the primary Settings window (prefer one that matches detail screen or dev options).
+        val primarySnap = snapshots.firstOrNull { BridgeAutoSetupParser.isWirelessDebuggingDetailScreen(it.texts) }
+            ?: snapshots.firstOrNull { BridgeAutoSetupParser.isDeveloperOptionsListScreen(it.texts) }
+            ?: snapshots.first()
+
+        val nodes = primarySnap.nodes
+        val texts = primarySnap.texts
+        val root = primarySnap.root
+
+        // Priority 3: Inside the Wireless debugging detail screen (detected even when toggle is OFF!).
+        if (BridgeAutoSetupParser.isWirelessDebuggingDetailScreen(texts)) {
             val wirelessEnabled = BridgeAutoSetupController.isWirelessDebuggingEnabled(applicationContext)
             if (!wirelessEnabled) {
-                if (now - lastToggleAtMs > 1_200L) {
-                    val switchNode = findMainSwitch(nodes)
-                    if (switchNode != null && clickRowOrSwitch(switchNode)) {
-                        lastActionAtMs = now
-                        lastToggleAtMs = now
+                val cooldownMs = if (switchClickAttempts == 0) 900L else 1_600L
+                if (now - lastToggleAtMs > cooldownMs) {
+                    val switchTarget = findMainSwitch(nodes) ?: findWirelessDetailToggleRow(nodes)
+                    if (switchTarget != null) {
+                        val clicked = if (switchClickAttempts == 0) {
+                            clickRowOrSwitch(switchTarget) || performGestureTap(switchTarget)
+                        } else {
+                            // ColorOS COUISwitch often ignores ACTION_CLICK -> tap center coordinates directly!
+                            performGestureTap(switchTarget) || clickRowOrSwitch(switchTarget)
+                        }
+                        if (clicked) {
+                            switchClickAttempts++
+                            lastActionAtMs = now
+                            lastToggleAtMs = now
+                        }
                     }
                 }
                 return
             }
 
             // Wireless Debugging is ON!
+            switchClickAttempts = 0
             val shouldTrySavedConnect = PhonexaAdbBridgeManager.isDevicePaired(applicationContext) &&
                 !BridgeAutoSetupController.forcePairingFallback
 
@@ -218,16 +317,27 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // Need 6-digit pairing dialog: click "Pair device with pairing code".
-            if (!pairingClickSent) {
+            // Need 6-digit pairing dialog: click "Pair device with pairing code" (with gesture retry).
+            val canRetryPairClick = pairingClickAttempts == 0 ||
+                (pairingClickAttempts < 3 && now - lastPairingClickAtMs >= 2_200L)
+
+            if (canRetryPairClick) {
                 val pairNode = nodes.firstOrNull { n ->
-                    val txt = n.text?.toString().orEmpty()
+                    val txt = n.text?.toString().orEmpty().ifBlank { n.contentDescription?.toString().orEmpty() }
                     BridgeAutoSetupParser.isPairWithCodeLabel(txt)
                 }
-                if (pairNode != null && clickRow(pairNode)) {
-                    pairingClickSent = true
-                    lastActionAtMs = now
-                    return
+                if (pairNode != null) {
+                    val clicked = if (pairingClickAttempts == 0) {
+                        clickRow(pairNode) || performGestureTap(pairNode)
+                    } else {
+                        performGestureTap(pairNode) || clickRow(pairNode)
+                    }
+                    if (clicked) {
+                        pairingClickAttempts++
+                        lastPairingClickAtMs = now
+                        lastActionAtMs = now
+                        return
+                    }
                 }
                 if (wirelessDetailScrollAttempts < 5) {
                     val scrollable = nodes.firstOrNull { it.isScrollable }
@@ -246,7 +356,7 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
             BridgeAutoSetupParser.isWirelessDebuggingLabel(txt)
         }
         if (wirelessRowText != null) {
-            if (clickRowContainerAvoidingSwitch(wirelessRowText)) {
+            if (clickRowContainerAvoidingSwitch(wirelessRowText) || performGestureTap(wirelessRowText)) {
                 lastActionAtMs = now
                 return
             }
@@ -263,10 +373,10 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
     }
 
     private fun collectNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        val result = ArrayList<AccessibilityNodeInfo>(96)
+        val result = ArrayList<AccessibilityNodeInfo>(128)
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.addLast(root)
-        while (stack.isNotEmpty() && result.size < 450) {
+        while (stack.isNotEmpty() && result.size < 550) {
             val curr = stack.removeLast()
             result.add(curr)
             for (i in curr.childCount - 1 downTo 0) {
@@ -277,10 +387,42 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
     }
 
     private fun findMainSwitch(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        return nodes.firstOrNull { n ->
+        // 1. Prefer explicit Switch / COUISwitch / CompoundButton / CheckBox that is currently unchecked.
+        val uncheckedSwitch = nodes.firstOrNull { n ->
             val cls = n.className?.toString().orEmpty()
-            n.isCheckable && (cls.contains("Switch", ignoreCase = true) || n.isClickable)
+            val isSwitchClass = cls.contains("Switch", ignoreCase = true) ||
+                cls.contains("CompoundButton", ignoreCase = true) ||
+                cls.contains("CheckBox", ignoreCase = true) ||
+                cls.contains("Toggle", ignoreCase = true)
+            (n.isCheckable || isSwitchClass) && !n.isChecked && isVisibleOnScreen(n)
         }
+        if (uncheckedSwitch != null) return uncheckedSwitch
+
+        // 2. Fallback to any visible checkable node.
+        return nodes.firstOrNull { n ->
+            n.isCheckable && isVisibleOnScreen(n)
+        }
+    }
+
+    private fun findWirelessDetailToggleRow(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val screenH = resources.displayMetrics.heightPixels
+        val candidates = nodes.filter { n ->
+            val txt = n.text?.toString().orEmpty()
+            val norm = txt.trim().lowercase()
+            (norm == "wireless debugging" || norm == "use wireless debugging") && isVisibleOnScreen(n)
+        }
+        // Skip the top ActionBar title (typically near y < 12% of screen) when a second row label exists.
+        return candidates.firstOrNull { n ->
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            r.top > (screenH * 0.12f)
+        } ?: candidates.lastOrNull()
+    }
+
+    private fun isVisibleOnScreen(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        return rect.width() > 4 && rect.height() > 4 && rect.centerX() > 0 && rect.centerY() > 0
     }
 
     private fun findCheckable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -328,8 +470,34 @@ class PhonexaBridgeSetupAccessibilityService : AccessibilityService() {
 
     private fun clickRowOrSwitch(switchNode: AccessibilityNodeInfo): Boolean {
         if (switchNode.isClickable && switchNode.isEnabled) {
-            return switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         }
         return clickRow(switchNode)
+    }
+
+    private fun clickNodeOrGesture(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable && node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        if (clickRow(node)) return true
+        return performGestureTap(node)
+    }
+
+    private fun performGestureTap(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 4 || rect.height() <= 4) return false
+
+        val tapX = rect.exactCenterX().coerceIn(8f, (resources.displayMetrics.widthPixels - 8).toFloat())
+        val tapY = rect.exactCenterY().coerceIn(8f, (resources.displayMetrics.heightPixels - 8).toFloat())
+
+        // Ensure our floating guide overlay moves to the opposite screen half before tapping.
+        BridgeGuideOverlay.dodgeTargetY(applicationContext, tapY.toInt())
+
+        val path = Path().apply { moveTo(tapX, tapY) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
+            .build()
+        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
     }
 }

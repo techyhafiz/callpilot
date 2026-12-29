@@ -65,6 +65,9 @@ object BridgeAutoSetupController {
     @Volatile
     private var devOptionsPollJob: Job? = null
 
+    @Volatile
+    private var wirelessRescanJob: Job? = null
+
     val isSessionActive: Boolean
         get() = when (_state.value.phase) {
             AutoSetupPhase.WAITING_DEV_OPTIONS,
@@ -243,6 +246,12 @@ object BridgeAutoSetupController {
         devOptionsPollJob?.cancel()
         devOptionsPollJob = null
         PhonexaBridgeSetupAccessibilityService.resetStepState()
+
+        // If WRITE_SECURE_SETTINGS was ever granted, enable Wireless Debugging immediately.
+        runCatching {
+            Settings.Global.putInt(appCtx.contentResolver, "adb_wifi_enabled", 1)
+        }
+
         _state.update {
             it.copy(
                 phase = AutoSetupPhase.NAVIGATING_WIRELESS_DEBUG,
@@ -254,15 +263,19 @@ object BridgeAutoSetupController {
         BridgeGuideOverlay.showOrUpdate(
             context = appCtx,
             title = "Automating Wireless Debugging",
-            message = "CallPilot is opening Developer options and configuring Wireless Debugging automatically...",
+            message = "CallPilot is opening Developer options, enabling Wireless Debugging, and reading the pairing code automatically...",
             onCancel = { cancelAutoSetup(appCtx) },
+            anchorBottom = true,
         )
         openDeveloperOptions(appCtx)
+        startWirelessRescanHeartbeat(appCtx)
     }
 
     fun onConnectEndpointCaptured(context: Context, endpoint: ExtractedEndpoint) {
         val appCtx = context.applicationContext
         if (!actionInFlight.compareAndSet(false, true)) return
+        wirelessRescanJob?.cancel()
+        wirelessRescanJob = null
 
         _state.update {
             it.copy(
@@ -276,6 +289,7 @@ object BridgeAutoSetupController {
             title = "Starting Call Bridge...",
             message = "Connecting over Wireless Debugging (${endpoint.host}:${endpoint.port})...",
             onCancel = { cancelAutoSetup(appCtx) },
+            anchorBottom = true,
         )
 
         scope.launch {
@@ -302,8 +316,10 @@ object BridgeAutoSetupController {
                     title = "Pairing Device...",
                     message = "Opening 'Pair device with pairing code' automatically...",
                     onCancel = { cancelAutoSetup(appCtx) },
+                    anchorBottom = true,
                 )
                 PhonexaBridgeSetupAccessibilityService.requestRescan(resetPairingClick = true)
+                startWirelessRescanHeartbeat(appCtx)
             }
         }
     }
@@ -311,6 +327,8 @@ object BridgeAutoSetupController {
     fun onPairingCaptured(context: Context, info: ExtractedPairingInfo) {
         val appCtx = context.applicationContext
         if (!actionInFlight.compareAndSet(false, true)) return
+        wirelessRescanJob?.cancel()
+        wirelessRescanJob = null
 
         _state.update {
             it.copy(
@@ -358,6 +376,8 @@ object BridgeAutoSetupController {
         watchdogJob = null
         devOptionsPollJob?.cancel()
         devOptionsPollJob = null
+        wirelessRescanJob?.cancel()
+        wirelessRescanJob = null
         actionInFlight.set(false)
         forcePairingFallback = false
         BridgeGuideOverlay.dismiss(appCtx)
@@ -375,6 +395,8 @@ object BridgeAutoSetupController {
         watchdogJob = null
         devOptionsPollJob?.cancel()
         devOptionsPollJob = null
+        wirelessRescanJob?.cancel()
+        wirelessRescanJob = null
         forcePairingFallback = false
         BridgeGuideOverlay.showOrUpdate(
             context = appCtx,
@@ -393,6 +415,19 @@ object BridgeAutoSetupController {
             )
         }
         returnToPhonexa(appCtx)
+    }
+
+    private fun startWirelessRescanHeartbeat(appCtx: Context) {
+        wirelessRescanJob?.cancel()
+        wirelessRescanJob = scope.launch {
+            delay(900)
+            while (_state.value.phase == AutoSetupPhase.NAVIGATING_WIRELESS_DEBUG) {
+                if (!actionInFlight.get()) {
+                    PhonexaBridgeSetupAccessibilityService.requestRescan(resetPairingClick = false)
+                }
+                delay(900)
+            }
+        }
     }
 
     private fun startDeveloperOptionsPolling(appCtx: Context) {
