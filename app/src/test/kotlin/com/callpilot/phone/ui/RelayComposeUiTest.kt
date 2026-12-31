@@ -2738,17 +2738,18 @@ class RelayComposeUiTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Synced Profile"))
+            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Offline Voice & STT"))
             composeRule.onNodeWithText("Voice & Identity").assertIsDisplayed()
             composeRule.onNodeWithText("Charon · friendly").assertIsDisplayed()
             composeRule.onNodeWithText("AI Dictionary").assertIsDisplayed()
             composeRule.onNodeWithText("Offline Voice & STT").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("On-Device Offline STT (Hindi + English)").assertIsDisplayed()
-            composeRule.onNodeWithText("Mode Offline Greetings").assertIsDisplayed()
-            composeRule.onNodeWithText("Close").performClick()
+            composeRule.onNodeWithText("Mode Offline Greetings").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Close").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Contact Groups (1)"))
+            composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Family"))
+            composeRule.onNodeWithText("Contact Groups (1)").assertIsDisplayed()
             composeRule.onNodeWithText("Family").assertIsDisplayed()
 
             cfg.jarvisAutoAnswerUnknownCalls = true
