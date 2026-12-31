@@ -197,6 +197,56 @@ class CallReceiversAndScreeningTest {
     }
 
     @Test
+    fun decideScreeningOutcomeSilencesAiCallsOnlyWhenBridgeReadyAndNeverWhenBridgeOff() {
+        val service = SimpleCallScreeningService()
+        val aiEval = com.callpilot.phone.ai.policy.PolicyEvaluationResult(
+            action = com.callpilot.phone.ai.policy.PolicyRoutingAction.SCREEN_WITH_AI,
+            reason = "Matched mode",
+            silentSpeaker = true,
+        )
+        // Bridge ON + AI can handle + silent -> silence ringer BEFORE phone rings!
+        assertTrue(
+            service.decideScreeningOutcome(
+                eval = aiEval,
+                bridgeReady = true,
+                canHandleOnlineOrOffline = true,
+                silentAiCallsByDefault = true,
+            ) == SimpleCallScreeningService.ScreeningDecision.SILENCE,
+        )
+        // Bridge OFF -> NEVER silence so user hears the ring and doesn't miss the call!
+        assertTrue(
+            service.decideScreeningOutcome(
+                eval = aiEval,
+                bridgeReady = false,
+                canHandleOnlineOrOffline = true,
+                silentAiCallsByDefault = true,
+            ) == SimpleCallScreeningService.ScreeningDecision.ALLOW,
+        )
+        // Neither online nor offline voice available -> ring normally!
+        assertTrue(
+            service.decideScreeningOutcome(
+                eval = aiEval,
+                bridgeReady = true,
+                canHandleOnlineOrOffline = false,
+                silentAiCallsByDefault = true,
+            ) == SimpleCallScreeningService.ScreeningDecision.ALLOW,
+        )
+        // Direct ring policy always allows ringing
+        val ringEval = com.callpilot.phone.ai.policy.PolicyEvaluationResult(
+            action = com.callpilot.phone.ai.policy.PolicyRoutingAction.RING_DIRECTLY,
+            reason = "Family rings",
+        )
+        assertTrue(
+            service.decideScreeningOutcome(
+                eval = ringEval,
+                bridgeReady = true,
+                canHandleOnlineOrOffline = true,
+                silentAiCallsByDefault = true,
+            ) == SimpleCallScreeningService.ScreeningDecision.ALLOW,
+        )
+    }
+
+    @Test
     fun missedCallActionReceiverFallsBackToDialIntentWhenPlaceCallFails() {
         val mockTelecom = mockk<TelecomManager>(relaxed = true)
         every { mockTelecom.placeCall(any(), any()) } throws SecurityException("Not default dialer")

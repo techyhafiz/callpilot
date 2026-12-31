@@ -635,12 +635,32 @@ object PhonexaAdbBridgeManager {
         return@withContext true
     }
 
-    fun pingDaemon(context: Context): String? {
-        val resp = sendDaemonCommand(context, "PING") ?: return null
+    @Volatile
+    internal var bridgeReadyOverrideForTest: ((Context) -> Boolean)? = null
+
+    /**
+     * Fast, authoritative local loopback check (~2-10 ms when running, <5 ms ECONNREFUSED when off)
+     * verifying whether PSTN call audio interception is actually live right now.
+     * Used to prevent auto-answering or silencing calls when Call Bridge is OFF or BROKEN.
+     */
+    fun isBridgeReadyFast(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        bridgeReadyOverrideForTest?.let { return it(appCtx) }
+        val daemonOk = pingDaemon(appCtx, connectTimeoutMs = 250) != null &&
+            sendDaemonCommand(appCtx, "CHECK_INTERCEPT", connectTimeoutMs = 250) == "OK 1"
+        if (daemonOk) return true
+        return runCatching {
+            com.callpilot.phone.recorder.ShizukuConnectionManager.isAvailable() &&
+                com.callpilot.phone.recorder.ShizukuConnectionManager.hasPermission()
+        }.getOrDefault(false)
+    }
+
+    fun pingDaemon(context: Context, connectTimeoutMs: Int = 400): String? {
+        val resp = sendDaemonCommand(context, "PING", connectTimeoutMs = connectTimeoutMs) ?: return null
         return if (resp.startsWith("OK PONG")) resp else null
     }
 
-    fun sendDaemonCommand(context: Context, command: String): String? {
+    fun sendDaemonCommand(context: Context, command: String, connectTimeoutMs: Int = 400): String? {
         val token = getOrCreateSecretToken(context)
         val socket = Socket()
         return try {
@@ -649,7 +669,7 @@ object PhonexaAdbBridgeManager {
                     InetAddress.getByName("127.0.0.1"),
                     PhonexaShellDaemon.DEFAULT_CONTROL_PORT,
                 ),
-                400,
+                connectTimeoutMs,
             )
             socket.soTimeout = 1_800
             socket.tcpNoDelay = true

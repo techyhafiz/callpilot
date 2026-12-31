@@ -2742,6 +2742,12 @@ class RelayComposeUiTest {
             composeRule.onNodeWithText("Voice & Identity").assertIsDisplayed()
             composeRule.onNodeWithText("Charon · friendly").assertIsDisplayed()
             composeRule.onNodeWithText("AI Dictionary").assertIsDisplayed()
+            composeRule.onNodeWithText("Offline Voice & STT").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("On-Device Offline STT (Hindi + English)").assertIsDisplayed()
+            composeRule.onNodeWithText("Mode Offline Greetings").assertIsDisplayed()
+            composeRule.onNodeWithText("Close").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("jarvis_list").performScrollToNode(hasText("Contact Groups (1)"))
             composeRule.onNodeWithText("Family").assertIsDisplayed()
 

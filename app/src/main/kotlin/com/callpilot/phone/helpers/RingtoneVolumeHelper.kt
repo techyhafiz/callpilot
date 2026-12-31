@@ -16,6 +16,7 @@ object RingtoneVolumeHelper {
 
         val state = call.getStateCompat()
         if (state == Call.STATE_RINGING) {
+            if (com.callpilot.phone.ai.AiCallSessionManager.isCallSilencedForAutoAnswer(call)) return
             if (!context.config.maxRingtoneVolumeIncoming) return
             if (CallManager.getActiveCall() == null && CallManager.getHeldCall() == null) {
                 boostVolume(context)

@@ -7,6 +7,7 @@ import {
   ContactFieldSchema,
   InitializeCallPilotInputSchema,
   IsoTimestampSchema,
+  OfflineVoiceConfigSchema,
   PhoneNumberSchema,
   PolicyContactGroupSchema,
   resolvePolicyTimestamps,
@@ -40,7 +41,9 @@ OPERATING RULES (FOLLOW STRICTLY):
 4. RESOLVE BEFORE ACTING: Never invent phone numbers. Whenever the user mentions ANY person, contact, nickname, or named caller (including spam contacts like "Spam Loan Agent") for calling, scheduling, blocking/unblocking (configure_call_shields), speed dial, starring, aliasing, or creating a contact rule, ALWAYS call search_contacts first! Use list_contacts with requested fields (e.g. fields: ["name"] or ["name", "phone_number", "groups"]) when reviewing the full address book or organizing groups. If 2+ contacts match, ask the user which one before placing a call, blocking, or creating a contact rule.
 5. DETECT CONFLICTS FIRST: Before adding a new mode or timed rule when online, call list_policies to inspect existing rules and resolve overlaps cleanly.
 6. USE REAL CLOCK: get_status returns server_now_ist and phone_now_ist — always compute exact ISO-8601 IST timestamps (+05:30).
-7. OFFLINE WRITES STILL QUEUE & REPORT DELIVERY HONESTLY: Every phone tool returns delivery_status and a visual timeline. If a read tool (get_status, list_policies, search_contacts) returns FAILED_PHONE_OFFLINE, DO NOT give up on write requests! Still call the write tool(s) (upsert_policy, activate_policy, configure_call_shields, manage_scheduled_calls, etc.) — Cloudflare automatically queues them for 24h (QUEUED_PHONE_OFFLINE + queue_id) to auto-apply on reconnect or during the next incoming call ring. Only live reads and place_call_now require the phone to be online. NEVER tell the user a mode/rule is live if delivery_status is QUEUED_PHONE_OFFLINE or FAILED_*; always show the queue_id and offer discard_pending_queue.`;
+7. OFFLINE WRITES STILL QUEUE & REPORT DELIVERY HONESTLY: Every phone tool returns delivery_status and a visual timeline. If a read tool (get_status, list_policies, search_contacts) returns FAILED_PHONE_OFFLINE, DO NOT give up on write requests! Still call the write tool(s) (upsert_policy, activate_policy, configure_call_shields, manage_scheduled_calls, etc.) — Cloudflare automatically queues them for 24h (QUEUED_PHONE_OFFLINE + queue_id) to auto-apply on reconnect or during the next incoming call ring. Only live reads and place_call_now require the phone to be online. NEVER tell the user a mode/rule is live if delivery_status is QUEUED_PHONE_OFFLINE or FAILED_*; always show the queue_id and offer discard_pending_queue.
+8. NUMBER-WISE / SPECIFIC-CALLER SCREENING: You can screen ONLY specific phone numbers or contacts without turning on a global ANY mode — create a CONTACT_RULE policy with matcher.target="CONTACTS" and matcher.contact_numbers=[...] (or GROUP_RULE for a specific group) and action="SCREEN_WITH_AI". Everyone else will ring normally.
+9. OFFLINE BILINGUAL CALLER-TUNE VOICE (ALWAYS SET ON MODES): Whenever creating or updating ANY SCREEN_WITH_AI mode (via upsert_policy or initialize_callpilot) or calling configure_offline_voice, ALWAYS populate offline_voice with natural, warm caller-tune-style hindi_text (Devanagari Hindi) AND english_text (English), both inviting the caller to leave a message after the beep (e.g. hindi_text: "नमस्ते, हाफ़िज़ अभी नमाज़ में व्यस्त हैं और थोड़ी देर में कॉल वापस करेंगे। कृपया बीप के बाद अपना संदेश छोड़ दें।", english_text: "Hello, Hafiz is currently busy with Namaz and will call you back shortly. Please leave your message after the beep."). The phone pre-renders and caches authentic natural Gemini voice audio for Hindi followed by English, plays it automatically if a call arrives while offline, and transcribes the caller's voicemail using on-device Hindi + English IndicConformer STT.`;
 
 type ProgressExtra = {
   _meta?: { progressToken?: string | number };
@@ -515,7 +518,7 @@ export function createCallPilotMcpServer(bridge: BridgeTransport): McpServer {
     {
       title: "Configure Voice Identity & Global Safety Locks",
       description:
-        "Updates owner name, assistant name, default voice/tone/language, disclosure mode, reply length, and global_never_share safety locks (which apply across EVERY call).",
+        "Updates owner name, assistant name, default voice/tone/language, disclosure mode, reply length, global_never_share safety locks, and optional default_offline_voice.",
       inputSchema: {
         voice_identity: VoiceIdentitySchema,
       },
@@ -533,6 +536,46 @@ export function createCallPilotMcpServer(bridge: BridgeTransport): McpServer {
         is_write: true,
         summary: `Update voice identity (${voice_identity.assistant_name} / ${voice_identity.default_voice})`,
       }),
+  );
+
+  server.registerTool(
+    "configure_offline_voice",
+    {
+      title: "Configure Offline Bilingual Caller-Tune Voice",
+      description:
+        "Configures the natural offline bilingual (Hindi followed by English) voicemail greeting played automatically when the phone is offline (or Gemini Live is unreachable), and immediately pre-renders & caches natural voice audio on the phone. Set policy_id to configure a specific mode/policy, or omit policy_id to set the global default offline voice.",
+      inputSchema: {
+        policy_id: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe("Optional policy/mode ID (e.g. 'namaz', 'exam'). Omit to set the global default offline voice."),
+        offline_voice: OfflineVoiceConfigSchema,
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args, extra) => {
+      if (args.offline_voice.enabled && !args.offline_voice.hindi_text && !args.offline_voice.english_text) {
+        return toolValidationError("Provide hindi_text and/or english_text when offline_voice.enabled is true.");
+      }
+      const targetLabel = args.policy_id ? `policy '${args.policy_id}'` : "global default";
+      return runPhoneRpc(bridge, extra as ProgressExtra, `Configure Offline Voice (${targetLabel})`, {
+        tool: "configure_offline_voice",
+        args: {
+          policy_id: args.policy_id ?? null,
+          offline_voice: args.offline_voice,
+        },
+        is_write: true,
+        summary: `Configure offline voice for ${targetLabel}`,
+      });
+    },
   );
 
   server.registerTool(

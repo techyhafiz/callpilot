@@ -129,6 +129,267 @@ object GeminiTtsPreviewClient {
         return next
     }
 
+    /**
+     * Synthesizes natural Gemini neural voice audio to 24 kHz mono PCM-16 bytes without touching
+     * the in-app voice preview playback state — used to pre-render & cache offline caller-tune
+     * greetings (Hindi & English) while the phone is online.
+     */
+    suspend fun synthesizeTo24kMonoPcm(
+        apiKey: String,
+        text: String,
+        voiceName: String,
+        languageLabel: String = "natural Hindi or English",
+    ): ByteArray? {
+        val cleanKey = apiKey.trim()
+        val cleanText = text.trim()
+        if (cleanKey.isEmpty() || cleanText.isEmpty()) return null
+        val resolvedVoice = AiSettingsStore.voiceOptionFor(voiceName).id
+        val decoded = synthesizeStandaloneViaLiveWs(cleanKey, cleanText, resolvedVoice, languageLabel)
+            ?: synthesizeStandaloneViaRest(cleanKey, cleanText, resolvedVoice)
+            ?: return null
+        return normalizeTo24kMonoPcm(decoded)
+    }
+
+    private suspend fun synthesizeStandaloneViaLiveWs(
+        apiKey: String,
+        text: String,
+        voiceName: String,
+        languageLabel: String,
+    ): DecodedPcmAudio? {
+        val setupDone = CompletableDeferred<Boolean>()
+        val audioDone = CompletableDeferred<DecodedPcmAudio?>()
+        val pcmBuffer = ByteArrayOutputStream()
+        val chunkLock = Any()
+        val finished = AtomicBoolean(false)
+
+        val setupFrame = JSONObject().put(
+            "setup",
+            JSONObject()
+                .put("model", LIVE_WS_MODEL)
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put(
+                            "speechConfig",
+                            JSONObject().put(
+                                "voiceConfig",
+                                JSONObject().put(
+                                    "prebuiltVoiceConfig",
+                                    JSONObject().put("voiceName", voiceName),
+                                ),
+                            ),
+                        ),
+                )
+                .put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                "You are a warm, natural telephone voice announcer. Read ONLY the exact text inside <read_aloud> tags word for word once in clear, natural $languageLabel with calm caller-tune pacing. Never reply conversationally, never paraphrase, never add words, and never repeat.",
+                            ),
+                        ),
+                    ),
+                ),
+        ).toString()
+
+        val promptFrame = JSONObject().put(
+            "clientContent",
+            JSONObject()
+                .put(
+                    "turns",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", "<read_aloud>$text</read_aloud>"))),
+                    ),
+                )
+                .put("turnComplete", true),
+        ).toString()
+
+        val req = Request.Builder().url("$LIVE_WS_ENDPOINT?key=$apiKey").build()
+        val ws = AiHttpClients.liveWebSocketClient.newWebSocket(
+            req,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send(setupFrame)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) = handle(webSocket, text)
+                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handle(webSocket, bytes.utf8())
+
+                private fun handle(webSocket: WebSocket, raw: String) {
+                    if (finished.get()) return
+                    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+                    if (obj.has("setupComplete")) {
+                        if (!setupDone.isCompleted) setupDone.complete(true)
+                        webSocket.send(promptFrame)
+                        return
+                    }
+                    if (obj.has("error")) {
+                        finished.set(true)
+                        if (!setupDone.isCompleted) setupDone.complete(false)
+                        if (!audioDone.isCompleted) audioDone.complete(null)
+                        webSocket.close(1000, "error")
+                        return
+                    }
+                    val sc = obj.optJSONObject("serverContent") ?: return
+                    val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts")
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                            val mime = inline.optString("mimeType", "")
+                            if (!mime.startsWith("audio/") && mime.isNotBlank()) continue
+                            val b64 = inline.optString("data", "")
+                            if (b64.isNotEmpty()) {
+                                val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                                if (decoded != null && decoded.isNotEmpty()) {
+                                    val normalized = decodeWavOrRawPcmDetailed(decoded)
+                                    synchronized(chunkLock) {
+                                        if (!finished.get()) pcmBuffer.write(normalized.pcm)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val hasAudio = synchronized(chunkLock) { pcmBuffer.size() > 0 }
+                    if (sc.optBoolean("turnComplete", false) || (sc.optBoolean("generationComplete", false) && hasAudio)) {
+                        if (finished.compareAndSet(false, true)) {
+                            val all = synchronized(chunkLock) { pcmBuffer.toByteArray() }
+                            val aligned = all.size and 1.inv()
+                            val res = if (aligned > 0) DecodedPcmAudio(24000, 1, all.copyOf(aligned)) else null
+                            if (!setupDone.isCompleted) setupDone.complete(true)
+                            if (!audioDone.isCompleted) audioDone.complete(res)
+                            webSocket.close(1000, "done")
+                        }
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!setupDone.isCompleted) setupDone.complete(false)
+                    if (!audioDone.isCompleted) {
+                        val partial = synchronized(chunkLock) { pcmBuffer.toByteArray() }
+                        audioDone.complete(
+                            if (partial.size >= 4800) DecodedPcmAudio(24000, 1, partial.copyOf(partial.size and 1.inv())) else null,
+                        )
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!setupDone.isCompleted) setupDone.complete(false)
+                    if (!audioDone.isCompleted) {
+                        val partial = synchronized(chunkLock) { pcmBuffer.toByteArray() }
+                        audioDone.complete(
+                            if (partial.size >= 2400) DecodedPcmAudio(24000, 1, partial.copyOf(partial.size and 1.inv())) else null,
+                        )
+                    }
+                }
+            },
+        )
+
+        return try {
+            withTimeoutOrNull(18_000L) {
+                if (!setupDone.await()) null else audioDone.await()
+            }
+        } finally {
+            runCatching { ws.close(1000, "finished") }
+        }
+    }
+
+    private fun synthesizeStandaloneViaRest(
+        apiKey: String,
+        text: String,
+        voiceName: String,
+    ): DecodedPcmAudio? {
+        for (model in GENERATE_CONTENT_TTS_MODELS) {
+            val bodyJson = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put(
+                            "speechConfig",
+                            JSONObject().put(
+                                "voiceConfig",
+                                JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceName)),
+                            ),
+                        ),
+                )
+                .toString()
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                .addHeader("x-goog-api-key", apiKey)
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val audio = runCatching {
+                AiHttpClients.restApiClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val parts = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?: return@use null
+                    val chunks = mutableListOf<ByteArray>()
+                    for (i in 0 until parts.length()) {
+                        val data = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data", "").orEmpty()
+                        if (data.isNotEmpty()) {
+                            runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()?.let { chunks += it }
+                        }
+                    }
+                    mergeEncodedAudioChunks(chunks)
+                }
+            }.getOrNull()
+            if (audio != null) return audio
+        }
+        return null
+    }
+
+    internal fun normalizeTo24kMonoPcm(decoded: DecodedPcmAudio): ByteArray {
+        val channels = decoded.channels.coerceIn(1, 2)
+        val srcRate = decoded.sampleRate.coerceIn(8000, 48000)
+        val frameCount = decoded.pcm.size / (channels * 2)
+        if (frameCount <= 0) return ByteArray(0)
+        val mono = ShortArray(frameCount)
+        var idx = 0
+        for (i in 0 until frameCount) {
+            var sum = 0
+            for (c in 0 until channels) {
+                val lo = decoded.pcm[idx].toInt() and 0xFF
+                val hi = decoded.pcm[idx + 1].toInt() shl 8
+                sum += (lo or hi).toShort().toInt()
+                idx += 2
+            }
+            mono[i] = (sum / channels).toShort()
+        }
+        val targetRate = 24_000
+        val outSamples = if (srcRate == targetRate) {
+            mono
+        } else {
+            val outLen = maxOf(1, ((frameCount.toLong() * targetRate.toLong()) / srcRate).toInt())
+            ShortArray(outLen) { outIdx ->
+                val srcPos = outIdx.toDouble() * srcRate / targetRate.toDouble()
+                val i0 = srcPos.toInt().coerceIn(0, frameCount - 1)
+                val i1 = minOf(frameCount - 1, i0 + 1)
+                val frac = srcPos - i0
+                ((mono[i0] * (1.0 - frac)) + (mono[i1] * frac))
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+        }
+        val bytes = ByteArray(outSamples.size * 2)
+        for (i in outSamples.indices) {
+            val v = outSamples[i].toInt()
+            bytes[i * 2] = (v and 0xFF).toByte()
+            bytes[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        return bytes
+    }
+
     private fun teardownActivePlaybackAndNetwork() {
         runCatching { activeJob?.cancel() }
         activeJob = null

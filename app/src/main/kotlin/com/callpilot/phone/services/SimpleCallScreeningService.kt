@@ -4,7 +4,12 @@ import android.os.Build
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.telecom.TelecomManager
+import com.callpilot.phone.ai.AiCallSessionManager
+import com.callpilot.phone.ai.AiSettingsStore
+import com.callpilot.phone.ai.OfflineVoiceManager
+import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.PolicyEvaluationResult
 import com.callpilot.phone.ai.policy.PolicyEvaluator
 import com.callpilot.phone.ai.policy.PolicyRoutingAction
 import com.callpilot.phone.extensions.config
@@ -121,9 +126,37 @@ class SimpleCallScreeningService : CallScreeningService() {
         }
     }
 
+    internal enum class ScreeningDecision {
+        ALLOW,
+        SILENCE,
+        REJECT,
+    }
+
+    internal fun decideScreeningOutcome(
+        eval: PolicyEvaluationResult,
+        bridgeReady: Boolean,
+        canHandleOnlineOrOffline: Boolean,
+        silentAiCallsByDefault: Boolean,
+    ): ScreeningDecision = when (eval.action) {
+        PolicyRoutingAction.REJECT_CALL -> ScreeningDecision.REJECT
+        PolicyRoutingAction.SILENCE_RING -> ScreeningDecision.SILENCE
+        PolicyRoutingAction.SCREEN_WITH_AI -> {
+            // Silence the ringer BEFORE the phone rings when AI will auto-answer silently —
+            // ONLY if Call Bridge is live and an online or offline voice path can actually handle it.
+            // If Call Bridge is OFF/BROKEN, never silence so the user hears the phone ring normally.
+            if (bridgeReady && canHandleOnlineOrOffline && (eval.silentSpeaker || silentAiCallsByDefault)) {
+                ScreeningDecision.SILENCE
+            } else {
+                ScreeningDecision.ALLOW
+            }
+        }
+        PolicyRoutingAction.RING_DIRECTLY -> ScreeningDecision.ALLOW
+    }
+
     private fun respondWithCompiledPolicyOrAllow(callDetails: Call.Details, number: String?) {
         val state = CallPolicyStore.ensureLoaded(this)
-        if (!state.initialized && !state.offlineBusyFallbackActive) {
+        val autoUnknown = config.jarvisAutoAnswerUnknownCalls
+        if (!state.initialized && !state.offlineBusyFallbackActive && !autoUnknown) {
             respondToCall(callDetails, isBlocked = false)
             return
         }
@@ -146,12 +179,28 @@ class SimpleCallScreeningService : CallScreeningService() {
             isSavedContact = isSaved,
             nowMs = nowMs,
             recentRingTimestampsMs = recentRings,
-            autoAnswerUnknownToggle = config.jarvisAutoAnswerUnknownCalls,
+            autoAnswerUnknownToggle = autoUnknown,
         )
-        when (eval.action) {
-            PolicyRoutingAction.REJECT_CALL -> respondToCall(callDetails, isBlocked = true)
-            PolicyRoutingAction.SILENCE_RING -> respondSilenceOnly(callDetails)
-            else -> respondToCall(callDetails, isBlocked = false)
+        val bridgeReady = if (eval.action == PolicyRoutingAction.SCREEN_WITH_AI) {
+            PhonexaAdbBridgeManager.isBridgeReadyFast(this)
+        } else {
+            false
+        }
+        val canHandle = if (eval.action == PolicyRoutingAction.SCREEN_WITH_AI && bridgeReady) {
+            val onlineReady = AiCallSessionManager.isNetworkOnline(this) &&
+                AiSettingsStore.ensureLoaded(this).geminiApiKey.isNotBlank()
+            val offlineReady = OfflineVoiceManager.resolveEffectiveConfig(
+                eval.winningPolicy,
+                state.voiceIdentity,
+            ).enabled
+            onlineReady || offlineReady
+        } else {
+            false
+        }
+        when (decideScreeningOutcome(eval, bridgeReady, canHandle, config.silentAiCallsByDefault)) {
+            ScreeningDecision.REJECT -> respondToCall(callDetails, isBlocked = true)
+            ScreeningDecision.SILENCE -> respondSilenceOnly(callDetails)
+            ScreeningDecision.ALLOW -> respondToCall(callDetails, isBlocked = false)
         }
     }
 

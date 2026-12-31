@@ -615,4 +615,116 @@ class CompiledPolicyAndMcpTest {
             com.callpilot.phone.ai.mcp.McpSyncEvents.resetForTests()
         }
     }
+
+    @Test
+    fun numberWiseContactPolicyScreensOnlySpecificNumbersAndRingsEveryoneElse() {
+        val numberOnlyRule = CallPolicy(
+            id = "screen_specific_nums",
+            name = "Screen Specific Numbers",
+            kind = PolicyKind.CONTACT_RULE,
+            enabled = true,
+            active = true,
+            matcher = PolicyMatcher(
+                target = PolicyTargetScope.CONTACTS,
+                contactNumbers = listOf("+919877700011", "+919877700022"),
+            ),
+            routing = PolicyRoutingConfig(action = PolicyRoutingAction.SCREEN_WITH_AI),
+        )
+        val state = CallPolicyStore.initializeAtomic(
+            context = app,
+            voiceIdentity = VoiceIdentity(ownerName = "Hafiz"),
+            groups = emptyList(),
+            policies = listOf(numberOnlyRule),
+        )
+
+        assertEquals(
+            PolicyRoutingAction.SCREEN_WITH_AI,
+            PolicyEvaluator.evaluate(state, "9877700011", "Delivery", false).action,
+        )
+        assertEquals(
+            PolicyRoutingAction.SCREEN_WITH_AI,
+            PolicyEvaluator.evaluate(state, "+91 98777 00022", "Agent", true).action,
+        )
+        assertEquals(
+            PolicyRoutingAction.RING_DIRECTLY,
+            PolicyEvaluator.evaluate(state, "+919811111111", "Mom", true).action,
+        )
+    }
+
+    @Test
+    fun configureOfflineVoiceCachesBilingualAudioAndDualIndicSttSelectsBestLanguage() {
+        val prevSynth = com.callpilot.phone.ai.OfflineVoiceManager.geminiSynthesizerOverride
+        try {
+            com.callpilot.phone.ai.OfflineVoiceManager.geminiSynthesizerOverride = { _, text, _, _ ->
+                // Return deterministic non-empty 0.5s 24 kHz mono PCM for each synthesized segment
+                ByteArray(24_000) { i -> ((i + text.length) and 0x7F).toByte() }
+            }
+            val modePolicy = CallPolicy(
+                id = "namaz",
+                name = "Namaz",
+                kind = PolicyKind.MODE,
+                active = true,
+                matcher = PolicyMatcher(target = PolicyTargetScope.ANY),
+                routing = PolicyRoutingConfig(action = PolicyRoutingAction.SCREEN_WITH_AI),
+            )
+            CallPolicyStore.initializeAtomic(
+                context = app,
+                voiceIdentity = VoiceIdentity(ownerName = "Hafiz", defaultVoice = "Charon"),
+                groups = emptyList(),
+                policies = listOf(modePolicy),
+            )
+
+            val res = McpCommandExecutor.execute(
+                context = app,
+                tool = "configure_offline_voice",
+                args = JSONObject()
+                    .put("policy_id", "namaz")
+                    .put(
+                        "offline_voice",
+                        JSONObject()
+                            .put("enabled", true)
+                            .put("hindi_text", "नमस्ते, हाफ़िज़ अभी नमाज़ में व्यस्त हैं।")
+                            .put("english_text", "Hello, Hafiz is currently offering Namaz.")
+                            .put("prompt_leave_message", true)
+                            .put("record_caller_message", true)
+                            .put("max_message_sec", 30),
+                    ),
+                commandId = "cmd_offline_voice_1",
+            )
+            assertTrue(res.ok)
+            assertTrue(res.data.getBoolean("audio_cached"))
+            assertTrue(res.data.getDouble("audio_duration_sec") > 1.5)
+            // Leave-message prompt automatically appended to both Hindi & English
+            assertTrue(res.data.getString("resolved_hindi_text").contains("संदेश"))
+            assertTrue(res.data.getString("resolved_english_text").contains("message after the beep"))
+
+            val updatedState = CallPolicyStore.ensureLoaded(app)
+            val updatedPolicy = updatedState.policies.first { it.id == "namaz" }
+            assertTrue(com.callpilot.phone.ai.OfflineVoiceManager.isCached(app, updatedPolicy, updatedState.voiceIdentity))
+
+            // Dual Hindi + English offline Indic STT selection heuristic
+            val (enText, enRoute) = com.callpilot.phone.ai.stt.IndicConformerManager.chooseBilingualTranscript(
+                hindiRaw = "क ल",
+                englishRaw = "Hello please tell Hafiz to call me back about the meeting",
+            )
+            assertEquals("Offline Indic-EN", enRoute)
+            assertTrue(enText.contains("call me back"))
+
+            val (hiText, hiRoute) = com.callpilot.phone.ai.stt.IndicConformerManager.chooseBilingualTranscript(
+                hindiRaw = "नमस्ते कृपया हाफिज को बता देना कि मैं वापस कॉल करूंगा",
+                englishRaw = "a k b",
+            )
+            assertEquals("Offline Indic-HI", hiRoute)
+            assertTrue(hiText.contains("नमस्ते"))
+
+            val (mixText, mixRoute) = com.callpilot.phone.ai.stt.IndicConformerManager.chooseBilingualTranscript(
+                hindiRaw = "नमस्ते कृपया वापस कॉल करना",
+                englishRaw = "Hello please call back urgent",
+            )
+            assertEquals("Offline Indic HI+EN", mixRoute)
+            assertTrue(mixText.contains("नमस्ते") && mixText.contains("call back"))
+        } finally {
+            com.callpilot.phone.ai.OfflineVoiceManager.geminiSynthesizerOverride = prevSynth
+        }
+    }
 }

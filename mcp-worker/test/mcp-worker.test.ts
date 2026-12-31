@@ -289,8 +289,9 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
       expect(names).toContain("discard_pending_queue");
       expect(names).toContain("search_contacts");
       expect(names).toContain("list_contacts");
+      expect(names).toContain("configure_offline_voice");
       expect(names).toContain("place_call_now");
-      expect(names.length).toBe(19);
+      expect(names.length).toBe(20);
     }
 
     // 3. Invalid phone number / past expiry rejected BEFORE waking phone
@@ -465,6 +466,34 @@ describe("CallPilot MCP Server (Streamable HTTP JSON-RPC)", () => {
       });
       expect((badList.messages[0] as { result: { isError?: boolean } }).result.isError).toBe(true);
       expect(captured).toHaveLength(1);
+
+      // 7. configure_offline_voice validates and dispatches bilingual Hindi + English offline message
+      const ovTransport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      const ovServer = createCallPilotMcpServer(mockBridge);
+      await ovServer.connect(ovTransport);
+      const ovRes = await mcpPost(ovTransport, {
+        jsonrpc: "2.0",
+        id: 8,
+        method: "tools/call",
+        params: {
+          name: "configure_offline_voice",
+          arguments: {
+            policy_id: "namaz",
+            offline_voice: {
+              enabled: true,
+              hindi_text: "नमस्ते, हाफ़िज़ अभी नमाज़ पढ़ रहे हैं। कृपया बीप के बाद अपना संदेश छोड़ दें।",
+              english_text: "Hello, Hafiz is currently offering Namaz. Please leave your message after the beep.",
+              prompt_leave_message: true,
+              record_caller_message: true,
+              max_message_sec: 30,
+            },
+          },
+        },
+      });
+      expect((ovRes.messages[0] as { result: { isError?: boolean } }).result.isError).toBe(false);
+      expect(captured).toHaveLength(2);
+      expect(captured[1].tool).toBe("configure_offline_voice");
+      expect(captured[1].is_write).toBe(true);
     }
   });
 

@@ -62,6 +62,16 @@ export const IsoTimestampSchema = z
   .trim()
   .refine((val) => !Number.isNaN(Date.parse(val)), "Must be a valid ISO-8601 timestamp with offset (e.g. 2026-12-29T17:00:00+05:30).");
 
+export const OfflineVoiceConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  hindi_text: z.string().trim().max(400).default(""),
+  english_text: z.string().trim().max(400).default(""),
+  prompt_leave_message: z.boolean().default(true),
+  record_caller_message: z.boolean().default(true),
+  max_message_sec: z.number().int().min(10).max(90).default(30),
+  voice_override: VoiceIdSchema.nullable().optional(),
+});
+
 export const VoiceIdentitySchema = z.object({
   owner_name: z.string().trim().min(1).max(60),
   assistant_name: z.string().trim().min(1).max(40).default("Jarvis"),
@@ -75,6 +85,7 @@ export const VoiceIdentitySchema = z.object({
     .max(30)
     .default(["OTPs", "passwords", "banking details"]),
   base_style_notes: z.string().trim().max(400).optional(),
+  default_offline_voice: OfflineVoiceConfigSchema.optional(),
 });
 
 export const PolicyContactGroupSchema = z.object({
@@ -186,6 +197,7 @@ export const CallPolicyInputSchema = z.object({
     branches: [],
     on_unknown_question: "TAKE_MESSAGE_AND_FLAG",
   }),
+  offline_voice: OfflineVoiceConfigSchema.optional(),
 });
 
 export const InitializeCallPilotInputSchema = z.object({
@@ -250,6 +262,7 @@ export function resolvePolicyTimestamps(
     routing: policy.routing,
     handoff: policy.handoff,
     dialogue: policy.dialogue,
+    offline_voice: policy.offline_voice ?? null,
   };
   return { compiled, expiresAtMs };
 }

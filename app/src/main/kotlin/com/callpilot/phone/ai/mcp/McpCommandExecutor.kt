@@ -25,6 +25,7 @@ import com.callpilot.phone.ai.AiDictionaryEntry
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
 import com.callpilot.phone.ai.JarvisAgentTools
+import com.callpilot.phone.ai.OfflineVoiceManager
 import com.callpilot.phone.ai.ScheduledAiCallReceiver
 import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.ScheduledCallStatus
@@ -32,9 +33,14 @@ import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.bridge.health
 import com.callpilot.phone.ai.policy.CallPolicy
 import com.callpilot.phone.ai.policy.CallPolicyStore
+import com.callpilot.phone.ai.policy.OfflineVoiceConfig
 import com.callpilot.phone.ai.policy.PolicyContactGroup
 import com.callpilot.phone.ai.policy.PolicyEvaluator
+import com.callpilot.phone.ai.policy.PolicyRoutingAction
 import com.callpilot.phone.ai.policy.VoiceIdentity
+import com.callpilot.phone.ai.stt.IndicConformerManager
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import com.callpilot.phone.extensions.config
 import com.callpilot.phone.extensions.getNameToDisplay
 import com.callpilot.phone.extensions.safeExtractTelNumber
@@ -169,6 +175,7 @@ object McpCommandExecutor {
         "delete_policy" -> handleDeletePolicy(ctx, args)
         "manage_contact_groups" -> handleContactGroups(ctx, args)
         "configure_voice_identity" -> handleVoiceIdentity(ctx, args)
+        "configure_offline_voice" -> handleConfigureOfflineVoice(ctx, args)
         "manage_dictionary" -> handleDictionary(ctx, args)
         "search_contacts" -> handleSearchContacts(ctx, args)
         "list_contacts" -> handleListContacts(ctx, args)
@@ -218,6 +225,15 @@ object McpCommandExecutor {
             .put("is_default_dialer", isDefaultDialer(ctx))
             .put("pending_scheduled_calls_count", pendingSchedules)
             .put("unread_attention_calls_count", unreadAttention)
+            .put("offline_stt_hi_installed", IndicConformerManager.isInstalled(ctx))
+            .put("offline_stt_en_installed", IndicConformerManager.isEnglishInstalled(ctx))
+            .put(
+                "offline_voice_cached_count",
+                policyState.policies.count {
+                    it.routing.action == PolicyRoutingAction.SCREEN_WITH_AI &&
+                        OfflineVoiceManager.isCached(ctx, it, policyState.voiceIdentity)
+                },
+            )
         return McpExecutionResult(ok = true, data = data)
     }
 
@@ -246,6 +262,7 @@ object McpCommandExecutor {
             policies = policies,
             replaceExisting = replaceExisting,
         )
+        OfflineVoiceManager.preRenderAllPoliciesAsync(ctx, updated)
         return McpExecutionResult(
             ok = true,
             data = JSONObject()
@@ -262,7 +279,15 @@ object McpCommandExecutor {
         val settings = AiSettingsStore.ensureLoaded(ctx)
         val dictArr = JSONArray()
         settings.dictionaryEntries.forEach { dictArr.put(it.word) }
-        val data = state.toJson().put("dictionary_words", dictArr)
+        val cachedMap = JSONObject()
+        state.policies.forEach { p ->
+            cachedMap.put(p.id, OfflineVoiceManager.isCached(ctx, p, state.voiceIdentity))
+        }
+        val data = state.toJson()
+            .put("dictionary_words", dictArr)
+            .put("offline_stt_hi_installed", IndicConformerManager.isInstalled(ctx))
+            .put("offline_stt_en_installed", IndicConformerManager.isEnglishInstalled(ctx))
+            .put("offline_audio_cached_by_policy", cachedMap)
         return McpExecutionResult(ok = true, data = data)
     }
 
@@ -275,6 +300,9 @@ object McpCommandExecutor {
         }
         val updated = CallPolicyStore.upsertPolicy(ctx, policy)
         val saved = updated.policies.firstOrNull { it.id == policy.id }
+        if (saved != null && saved.routing.action == PolicyRoutingAction.SCREEN_WITH_AI) {
+            OfflineVoiceManager.preRenderPolicyAsync(ctx, saved, updated.voiceIdentity)
+        }
         return McpExecutionResult(
             ok = true,
             data = JSONObject()
@@ -373,7 +401,55 @@ object McpCommandExecutor {
         val obj = args.optJSONObject("voice_identity")
             ?: return McpExecutionResult(ok = false, error = "voice_identity required.")
         val updated = CallPolicyStore.updateVoiceIdentity(ctx, VoiceIdentity.fromJson(obj))
+        OfflineVoiceManager.preRenderAllPoliciesAsync(ctx, updated)
         return McpExecutionResult(ok = true, data = JSONObject().put("voice_identity", updated.voiceIdentity.toJson()))
+    }
+
+    private fun handleConfigureOfflineVoice(ctx: Context, args: JSONObject): McpExecutionResult {
+        val policyId = if (args.isNull("policy_id")) null else args.optString("policy_id", "").trim().ifEmpty { null }
+        val cfgObj = args.optJSONObject("offline_voice")
+            ?: return McpExecutionResult(ok = false, error = "offline_voice object is required.")
+        val cfg = OfflineVoiceConfig.fromJson(cfgObj)
+            ?: return McpExecutionResult(ok = false, error = "Invalid offline_voice payload.")
+        val current = CallPolicyStore.ensureLoaded(ctx)
+        if (policyId != null && current.policies.none { it.id == policyId }) {
+            return McpExecutionResult(
+                ok = false,
+                error = "Policy '$policyId' not found on phone. Call list_policies first.",
+            )
+        }
+        val updated = CallPolicyStore.updateOfflineVoice(ctx, policyId, cfg)
+        val targetPolicy = policyId?.let { id -> updated.policies.firstOrNull { it.id == id } }
+        val resolved = OfflineVoiceManager.resolveEffectiveConfig(targetPolicy, updated.voiceIdentity)
+
+        val renderResult = if (cfg.enabled) {
+            runCatching {
+                runBlocking {
+                    withTimeoutOrNull(10_000L) {
+                        OfflineVoiceManager.preRenderPolicy(ctx, targetPolicy, updated.voiceIdentity, forceRegenerate = true)
+                    }
+                }
+            }.getOrNull() ?: run {
+                OfflineVoiceManager.preRenderPolicyAsync(ctx, targetPolicy, updated.voiceIdentity)
+                null
+            }
+        } else {
+            null
+        }
+
+        return McpExecutionResult(
+            ok = true,
+            data = JSONObject()
+                .put("policy_id", policyId ?: JSONObject.NULL)
+                .put("offline_voice", cfg.toJson())
+                .put("resolved_hindi_text", resolved.hindiText)
+                .put("resolved_english_text", resolved.englishText)
+                .put("audio_cached", renderResult?.cached ?: OfflineVoiceManager.isCached(ctx, targetPolicy, updated.voiceIdentity))
+                .put("audio_duration_sec", renderResult?.durationSec ?: (OfflineVoiceManager.cachedDurationSec(ctx, targetPolicy, updated.voiceIdentity) ?: 0.0))
+                .put("audio_source", renderResult?.sourceLabel ?: "rendering_in_background")
+                .put("offline_stt_hi_installed", IndicConformerManager.isInstalled(ctx))
+                .put("offline_stt_en_installed", IndicConformerManager.isEnglishInstalled(ctx)),
+        )
     }
 
     private fun handleDictionary(ctx: Context, args: JSONObject): McpExecutionResult {

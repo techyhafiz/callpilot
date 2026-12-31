@@ -85,6 +85,42 @@ enum class PolicyKind {
     }
 }
 
+data class OfflineVoiceConfig(
+    val enabled: Boolean = true,
+    val hindiText: String = "",
+    val englishText: String = "",
+    val promptLeaveMessage: Boolean = true,
+    val recordCallerMessage: Boolean = true,
+    val maxMessageSec: Int = 30,
+    val voiceOverride: String? = null,
+) {
+    fun hasCustomScript(): Boolean = hindiText.isNotBlank() || englishText.isNotBlank()
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("hindi_text", hindiText)
+        .put("english_text", englishText)
+        .put("prompt_leave_message", promptLeaveMessage)
+        .put("record_caller_message", recordCallerMessage)
+        .put("max_message_sec", maxMessageSec)
+        .put("voice_override", voiceOverride ?: JSONObject.NULL)
+
+    companion object {
+        fun fromJson(obj: JSONObject?): OfflineVoiceConfig? {
+            if (obj == null) return null
+            return OfflineVoiceConfig(
+                enabled = obj.optBoolean("enabled", true),
+                hindiText = obj.optString("hindi_text", "").trim(),
+                englishText = obj.optString("english_text", "").trim(),
+                promptLeaveMessage = obj.optBoolean("prompt_leave_message", true),
+                recordCallerMessage = obj.optBoolean("record_caller_message", true),
+                maxMessageSec = obj.optInt("max_message_sec", 30).coerceIn(10, 90),
+                voiceOverride = optNullableString(obj, "voice_override"),
+            )
+        }
+    }
+}
+
 data class VoiceIdentity(
     val ownerName: String = "Owner",
     val assistantName: String = "Jarvis",
@@ -95,6 +131,7 @@ data class VoiceIdentity(
     val disclosureMode: String = "ADAPTIVE",
     val globalNeverShare: List<String> = listOf("OTPs", "passwords", "banking details"),
     val baseStyleNotes: String = "",
+    val defaultOfflineVoice: OfflineVoiceConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("owner_name", ownerName)
@@ -106,6 +143,11 @@ data class VoiceIdentity(
         .put("disclosure_mode", disclosureMode)
         .put("global_never_share", JSONArray(globalNeverShare))
         .put("base_style_notes", baseStyleNotes)
+        .apply {
+            if (defaultOfflineVoice != null) {
+                put("default_offline_voice", defaultOfflineVoice.toJson())
+            }
+        }
 
     companion object {
         fun fromJson(obj: JSONObject?): VoiceIdentity {
@@ -121,6 +163,7 @@ data class VoiceIdentity(
                 globalNeverShare = jsonStringList(obj.optJSONArray("global_never_share"))
                     .ifEmpty { listOf("OTPs", "passwords", "banking details") },
                 baseStyleNotes = obj.optString("base_style_notes", "").trim(),
+                defaultOfflineVoice = OfflineVoiceConfig.fromJson(obj.optJSONObject("default_offline_voice")),
             )
         }
     }
@@ -375,6 +418,7 @@ data class CallPolicy(
     val routing: PolicyRoutingConfig = PolicyRoutingConfig(),
     val handoff: PolicyHandoffConfig = PolicyHandoffConfig(),
     val dialogue: DialoguePlan = DialoguePlan(),
+    val offlineVoice: OfflineVoiceConfig? = null,
     val updatedAtMs: Long = System.currentTimeMillis(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -388,6 +432,9 @@ data class CallPolicy(
         .put("routing", routing.toJson())
         .put("handoff", handoff.toJson())
         .put("dialogue", dialogue.toJson())
+        .apply {
+            if (offlineVoice != null) put("offline_voice", offlineVoice.toJson())
+        }
         .put("updated_at_ms", updatedAtMs)
 
     companion object {
@@ -402,6 +449,7 @@ data class CallPolicy(
             routing = PolicyRoutingConfig.fromJson(obj.optJSONObject("routing")),
             handoff = PolicyHandoffConfig.fromJson(obj.optJSONObject("handoff")),
             dialogue = DialoguePlan.fromJson(obj.optJSONObject("dialogue")),
+            offlineVoice = OfflineVoiceConfig.fromJson(obj.optJSONObject("offline_voice")),
             updatedAtMs = obj.optLong("updated_at_ms", System.currentTimeMillis()),
         )
     }

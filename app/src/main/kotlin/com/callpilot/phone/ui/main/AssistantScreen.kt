@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -34,22 +35,27 @@ import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PhoneInTalk
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -70,9 +76,12 @@ import com.callpilot.phone.activities.AiDictionaryActivity
 import com.callpilot.phone.ai.AiCallRecord
 import com.callpilot.phone.ai.AiSettingsStore
 import com.callpilot.phone.ai.AiVaultStore
+import com.callpilot.phone.ai.OfflineVoiceManager
 import com.callpilot.phone.ai.ScheduledAiCall
 import com.callpilot.phone.ai.ScheduledAiCallScheduler
 import com.callpilot.phone.ai.ScheduledCallStatus
+import com.callpilot.phone.ai.stt.IndicConformerManager
+import com.callpilot.phone.ai.stt.IndicModelState
 import com.callpilot.phone.ai.bridge.BridgeHealth
 import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.bridge.health
@@ -160,12 +169,17 @@ fun AssistantScreen(
     val bridgeState by PhonexaAdbBridgeManager.state.collectAsStateWithLifecycle()
     val scheduledCalls by AiVaultStore.scheduledCalls.collectAsStateWithLifecycle()
     val callRecords by AiVaultStore.callRecords.collectAsStateWithLifecycle()
+    val indicHiState by IndicConformerManager.state.collectAsStateWithLifecycle()
+    val indicEnState by IndicConformerManager.englishState.collectAsStateWithLifecycle()
+    val offlineCacheRev by OfflineVoiceManager.cacheRevision.collectAsStateWithLifecycle()
+    val offlineRendering by OfflineVoiceManager.isRendering.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         CallPolicyStore.ensureLoaded(context)
         McpCloudConfigStore.ensureLoaded(context)
         AiSettingsStore.ensureLoaded(context)
         AiVaultStore.ensureLoaded(context)
+        IndicConformerManager.refreshState(context)
         PhonexaAdbBridgeManager.refreshStatus(context)
     }
 
@@ -179,6 +193,7 @@ fun AssistantScreen(
     var showBridgeKeySheet by remember { mutableStateOf(false) }
     var showSetupWizardSheet by remember { mutableStateOf(false) }
     var showVoiceIdentitySheet by remember { mutableStateOf(false) }
+    var showOfflineVoiceSheet by remember { mutableStateOf(false) }
     var inspectingGroup by remember { mutableStateOf<PolicyContactGroup?>(null) }
     var inspectingPolicy by remember { mutableStateOf<CallPolicy?>(null) }
     var inspectingCallRecord by remember { mutableStateOf<AiCallRecord?>(null) }
@@ -452,12 +467,26 @@ fun AssistantScreen(
             }
         }
 
-        // 4B. Synced Profile & Dictionary (visible once initialized or dictionary populated)
+        // 4B. Synced Profile, Dictionary & Offline Voice/STT (visible once initialized or dictionary populated)
         if (policyState.initialized || aiSettings.dictionaryEntries.isNotEmpty()) {
             item("synced_profile") {
                 val langLabel = identity.defaultLanguage.lowercase().replaceFirstChar { it.uppercase() }
                 val dictPreview = aiSettings.dictionaryEntries.take(4).joinToString(", ") { it.word }
                     .ifBlank { "Add names & terms via MCP or tap to view" }
+                val hiReady = indicHiState is IndicModelState.Ready
+                val enReady = indicEnState is IndicModelState.Ready
+                val sttDownloading = indicHiState is IndicModelState.Downloading || indicEnState is IndicModelState.Downloading
+                val offlineStatusValue = when {
+                    sttDownloading -> "Downloading..."
+                    hiReady && enReady -> "HI + EN Ready"
+                    hiReady -> "HI Ready · EN Off"
+                    enReady -> "EN Ready · HI Off"
+                    else -> "Setup"
+                }
+                val screenPolicies = policyState.policies.filter { it.routing.action == PolicyRoutingAction.SCREEN_WITH_AI }
+                val cachedVoicesCount = remember(policyState.updatedAtMs, offlineCacheRev, screenPolicies) {
+                    screenPolicies.count { OfflineVoiceManager.isCached(context, it, identity) }
+                }
                 PilotHeading("Synced Profile")
                 PilotGroup {
                     PilotRow(
@@ -472,8 +501,15 @@ fun AssistantScreen(
                         icon = Icons.Outlined.Translate,
                         value = "${aiSettings.dictionaryEntries.size} saved",
                         detail = dictPreview,
-                        divider = false,
+                        divider = true,
                     ) { context.startActivity(Intent(context, AiDictionaryActivity::class.java)) }
+                    PilotRow(
+                        title = "Offline Voice & STT",
+                        icon = Icons.Outlined.CloudDownload,
+                        value = offlineStatusValue,
+                        detail = "$cachedVoicesCount/${screenPolicies.size} bilingual greetings cached · HI + EN offline STT",
+                        divider = false,
+                    ) { showOfflineVoiceSheet = true }
                 }
             }
         }
@@ -656,6 +692,29 @@ fun AssistantScreen(
         }
     }
 
+    if (showOfflineVoiceSheet) {
+        RelayModalBottomSheet(
+            onDismissRequest = {
+                OfflineVoiceManager.stopPreview()
+                showOfflineVoiceSheet = false
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            OfflineVoiceAndSttSheetContent(
+                policyState = policyState,
+                indicHiState = indicHiState,
+                indicEnState = indicEnState,
+                cacheRevision = offlineCacheRev,
+                isRendering = offlineRendering,
+                onDismiss = {
+                    OfflineVoiceManager.stopPreview()
+                    showOfflineVoiceSheet = false
+                },
+            )
+        }
+    }
+
     inspectingGroup?.let { grp ->
         val matchedLabels = if (uiState.contacts.isNotEmpty()) {
             uiState.contacts.mapNotNull { c ->
@@ -695,15 +754,23 @@ fun AssistantScreen(
             policyState.groups.firstOrNull { it.id == gid }?.name
         }
         RelayModalBottomSheet(
-            onDismissRequest = { inspectingPolicy = null },
+            onDismissRequest = {
+                OfflineVoiceManager.stopPreview()
+                inspectingPolicy = null
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             ReadOnlyPolicyDetailSheet(
                 policy = pol,
+                identity = identity,
                 globalNeverShare = identity.globalNeverShare,
                 targetGroupName = targetGroupName,
-                onDismiss = { inspectingPolicy = null },
+                cacheRevision = offlineCacheRev,
+                onDismiss = {
+                    OfflineVoiceManager.stopPreview()
+                    inspectingPolicy = null
+                },
             )
         }
     }
@@ -947,12 +1014,223 @@ private fun ReadOnlyGroupDetailSheet(
 }
 
 @Composable
-private fun ReadOnlyPolicyDetailSheet(
-    policy: CallPolicy,
-    globalNeverShare: List<String>,
-    targetGroupName: String? = null,
+private fun OfflineVoiceAndSttSheetContent(
+    policyState: com.callpilot.phone.ai.policy.CompiledPolicyState,
+    indicHiState: IndicModelState,
+    indicEnState: IndicModelState,
+    cacheRevision: Long,
+    isRendering: Boolean,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var previewStatus by remember { mutableStateOf("") }
+    DisposableEffect(Unit) {
+        onDispose { OfflineVoiceManager.stopPreview() }
+    }
+
+    val hiReady = indicHiState is IndicModelState.Ready
+    val enReady = indicEnState is IndicModelState.Ready
+    val activeDownload = (indicHiState as? IndicModelState.Downloading) ?: (indicEnState as? IndicModelState.Downloading)
+    val screenPolicies = policyState.policies.filter { it.routing.action == PolicyRoutingAction.SCREEN_WITH_AI }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Offline Voice & STT", style = RelayTextTokens.headlineMd)
+        Text(
+            text = "When your phone has no internet, CallPilot plays your bilingual (Hindi → English) caller-tune greeting and transcribes the caller's voicemail on-device.",
+            style = RelayTextTokens.bodySm,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // Offline STT Models (Hindi + English IndicConformer)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = RelayTheme.colors.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("On-Device Offline STT (Hindi + English)", style = RelayTextTokens.titleMd)
+                Text(
+                    text = "Hindi: ${formatIndicStateLabel(indicHiState)} · English: ${formatIndicStateLabel(indicEnState)}",
+                    style = RelayTextTokens.bodySm,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (activeDownload != null) {
+                    val progress = if (activeDownload.totalBytes > 0L) {
+                        (activeDownload.bytesRead.toFloat() / activeDownload.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                    val mbRead = activeDownload.bytesRead / (1024 * 1024)
+                    val mbTot = if (activeDownload.totalBytes > 0L) " / ${activeDownload.totalBytes / (1024 * 1024)} MB" else " MB"
+                    Text("${activeDownload.fileLabel}: $mbRead$mbTot", style = RelayTextTokens.labelSm)
+                    if (progress != null) {
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    OutlinedButton(
+                        onClick = { IndicConformerManager.cancelAllDownloads(context) },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Cancel Download") }
+                } else {
+                    if (!hiReady || !enReady) {
+                        Button(
+                            onClick = { IndicConformerManager.startDownloadBoth(context) },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                when {
+                                    !hiReady && !enReady -> "Download Hindi + English STT (~354 MB)"
+                                    !hiReady -> "Download Hindi STT (~188 MB)"
+                                    else -> "Download English STT (~166 MB)"
+                                },
+                            )
+                        }
+                    }
+                    if (hiReady || enReady) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (hiReady) {
+                                TextButton(onClick = { IndicConformerManager.deleteModel(context) }) {
+                                    Text("Remove HI", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            if (enReady) {
+                                TextButton(onClick = { IndicConformerManager.deleteEnglishModel(context) }) {
+                                    Text("Remove EN", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mode Bilingual Offline Greetings
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = RelayTheme.colors.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Mode Offline Greetings", style = RelayTextTokens.titleMd)
+                    TextButton(
+                        enabled = !isRendering,
+                        onClick = { OfflineVoiceManager.preRenderAllPoliciesAsync(context, policyState) },
+                    ) {
+                        Text(if (isRendering) "Caching..." else "Cache All")
+                    }
+                }
+                if (previewStatus.isNotBlank()) {
+                    Text(previewStatus, style = RelayTextTokens.labelSm, color = MaterialTheme.colorScheme.primary)
+                }
+                if (screenPolicies.isEmpty()) {
+                    Text(
+                        text = "Configure modes via ChatGPT/MCP — each mode stores its own Hindi + English offline message.",
+                        style = RelayTextTokens.bodySm,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    screenPolicies.forEachIndexed { idx, pol ->
+                        val resolved = remember(pol, policyState.voiceIdentity) {
+                            OfflineVoiceManager.resolveEffectiveConfig(pol, policyState.voiceIdentity)
+                        }
+                        val dur = remember(pol, policyState.voiceIdentity, cacheRevision) {
+                            OfflineVoiceManager.cachedDurationSec(context, pol, policyState.voiceIdentity)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(pol.name, style = RelayTextTokens.titleMd, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = if (dur != null) "Cached (${"%.1f".format(dur)}s)" else "Device TTS",
+                                    style = RelayTextTokens.labelSm,
+                                    color = if (dur != null) RelayTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        OfflineVoiceManager.previewGreeting(
+                                            context = context,
+                                            policy = pol,
+                                            identity = policyState.voiceIdentity,
+                                            onStatus = { previewStatus = it },
+                                        )
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(16.dp))
+                                    Text("Play")
+                                }
+                            }
+                            if (resolved.hindiText.isNotBlank()) {
+                                Text("HI: ${resolved.hindiText}", style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (resolved.englishText.isNotBlank()) {
+                                Text("EN: ${resolved.englishText}", style = RelayTextTokens.bodySm, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (idx < screenPolicies.lastIndex) HorizontalDivider()
+                    }
+                }
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    }
+}
+
+private fun formatIndicStateLabel(state: IndicModelState): String = when (state) {
+    IndicModelState.NotInstalled -> "Not downloaded"
+    is IndicModelState.Downloading -> "Downloading..."
+    is IndicModelState.Ready -> "Ready (${state.sizeMb} MB)"
+    is IndicModelState.Error -> "Error"
+}
+
+@Composable
+private fun ReadOnlyPolicyDetailSheet(
+    policy: CallPolicy,
+    identity: VoiceIdentity = VoiceIdentity(),
+    globalNeverShare: List<String>,
+    targetGroupName: String? = null,
+    cacheRevision: Long = 0L,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var previewMsg by remember { mutableStateOf("") }
+    val resolvedOffline = remember(policy, identity) {
+        OfflineVoiceManager.resolveEffectiveConfig(policy, identity)
+    }
+    val cachedDur = remember(policy, identity, cacheRevision) {
+        OfflineVoiceManager.cachedDurationSec(context, policy, identity)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -977,6 +1255,38 @@ private fun ReadOnlyPolicyDetailSheet(
             text = "Routing: ${policy.routing.action.name} · Delay ${policy.routing.answerDelaySec}s · Max ${policy.routing.maxCallDurationSec}s · Handoff ${policy.handoff.mode.name}",
             style = RelayTextTokens.bodyMd,
         )
+        if (policy.routing.action == PolicyRoutingAction.SCREEN_WITH_AI) {
+            Text(
+                text = "Offline Bilingual Voice (${if (cachedDur != null) "Cached ${"%.1f".format(cachedDur)}s" else "On-device TTS fallback"})",
+                style = RelayTextTokens.titleMd,
+            )
+            if (resolvedOffline.hindiText.isNotBlank()) {
+                Text("• HI: ${resolvedOffline.hindiText}", style = RelayTextTokens.bodySm)
+            }
+            if (resolvedOffline.englishText.isNotBlank()) {
+                Text("• EN: ${resolvedOffline.englishText}", style = RelayTextTokens.bodySm)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        OfflineVoiceManager.previewGreeting(
+                            context = context,
+                            policy = policy,
+                            identity = identity,
+                            onStatus = { previewMsg = it },
+                        )
+                    },
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play Offline Greeting")
+                }
+                if (previewMsg.isNotBlank()) {
+                    Text(previewMsg, style = RelayTextTokens.labelSm, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
         if (policy.dialogue.openingLine.isNotBlank()) {
             Text("Opening: \"${policy.dialogue.openingLine}\"", style = RelayTextTokens.bodyMd)
         }

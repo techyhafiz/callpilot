@@ -1,14 +1,19 @@
 package com.callpilot.phone.ai
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.telecom.Call
+import android.telecom.TelecomManager
 import com.callpilot.phone.ai.audio.AiCallAudioClient
 import com.callpilot.phone.ai.audio.LocalSpeakerTxPlayer
 import com.callpilot.phone.ai.audio.MicTestAudioSource
 import com.callpilot.phone.ai.audio.SelfCallAudioEngine
 import com.callpilot.phone.ai.audio.WavFileReader
+import com.callpilot.phone.ai.bridge.PhonexaAdbBridgeManager
 import com.callpilot.phone.ai.mcp.McpCloudClient
 import com.callpilot.phone.ai.mcp.McpCloudConfigStore
 import com.callpilot.phone.ai.policy.CallPolicyStore
@@ -25,7 +30,10 @@ import com.callpilot.phone.extensions.getStateCompat
 import org.fossify.commons.extensions.baseConfig
 import com.callpilot.phone.helpers.CallAudioLevelMonitor
 import com.callpilot.phone.helpers.CallManager
+import com.callpilot.phone.helpers.CallNotificationManager
 import com.callpilot.phone.helpers.ContactsCache
+import com.callpilot.phone.helpers.RingtoneVolumeHelper
+import java.io.ByteArrayOutputStream
 import com.callpilot.phone.recorder.ShizukuConnectionManager
 import com.callpilot.phone.ui.main.AssistantMode
 import kotlinx.coroutines.CompletableDeferred
@@ -262,7 +270,55 @@ object AiCallSessionManager {
         val callerName: String?,
         val callerNumber: String?,
         val preset: AssistantMode,
+        val useOfflineVoicemail: Boolean = false,
+        val compiledEval: PolicyEvaluationResult? = null,
     )
+
+    @Volatile
+    internal var networkOnlineOverrideForTest: ((Context) -> Boolean)? = null
+
+    @Volatile
+    private var activeAutoAnswerSilentCallKey: String? = null
+
+    @Volatile
+    private var offlineVoicemailJob: Job? = null
+
+    @Volatile
+    private var offlineRecordingActive = false
+
+    @Volatile
+    private var offlineCallerSpoke = false
+
+    @Volatile
+    private var offlineLastSpeechElapsedMs = 0L
+
+    private val offlineRecordLock = Any()
+    private var offlineRecordStream: ByteArrayOutputStream? = null
+    private var offlineRecordMaxBytes = 30 * 32_000
+    private var offlineActivePolicyName = ""
+
+    fun isNetworkOnline(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        networkOnlineOverrideForTest?.let { return it(appCtx) }
+        return runCatching {
+            val cm = appCtx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun silenceRingerSafe(context: Context) {
+        runCatching { context.getSystemService(TelecomManager::class.java)?.silenceRinger() }
+    }
+
+    fun isCallSilencedForAutoAnswer(call: Call): Boolean {
+        val key = activeAutoAnswerSilentCallKey ?: return false
+        return key == CallNotificationManager.getCallKey(call)
+    }
 
     private data class PendingOutboundConfig(
         val number: String,
@@ -383,7 +439,6 @@ object AiCallSessionManager {
         AiVaultStore.ensureLoaded(appCtx)
         val initialPolicyState = CallPolicyStore.ensureLoaded(appCtx)
         val settings = AiSettingsStore.ensureLoaded(appCtx)
-        if (settings.geminiApiKey.isBlank()) return
 
         val rawNumberPre = runCatching { call.details?.handle?.schemeSpecificPart }.getOrNull()
         val cnapNamePre = runCatching { call.details?.callerDisplayName?.trim() }.getOrNull()
@@ -397,13 +452,18 @@ object AiCallSessionManager {
             _state.value.activePreset != AssistantMode.OFF
         if (!hasAnyActivePath) return
 
+        val callKey = CallNotificationManager.getCallKey(call)
+
         autoAnswerJob = scope.launch {
             var resolvedNamePre: String? = null
             var isSavedPre = false
             var compiledEval: PolicyEvaluationResult? = null
+            var bridgeReadyPre = false
+            var onlineReady = false
+            var offlineAllowed = false
             withContext(Dispatchers.IO) {
                 // Fast 800 ms pre-answer check so any offline queued MCP command applies before Jarvis speaks
-                if (pairedForPreAnswerSync) {
+                if (pairedForPreAnswerSync && isNetworkOnline(appCtx)) {
                     runCatching { McpCloudClient.drainPendingQueue(appCtx, timeoutMs = 800L) }
                 }
                 val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
@@ -426,6 +486,14 @@ object AiCallSessionManager {
                     recentRingTimestampsMs = ringHistory,
                     autoAnswerUnknownToggle = appCtx.config.jarvisAutoAnswerUnknownCalls,
                 )
+                if (compiledEval?.action == PolicyRoutingAction.SCREEN_WITH_AI) {
+                    bridgeReadyPre = PhonexaAdbBridgeManager.isBridgeReadyFast(appCtx)
+                    onlineReady = isNetworkOnline(appCtx) && settings.geminiApiKey.isNotBlank()
+                    offlineAllowed = OfflineVoiceManager.resolveEffectiveConfig(
+                        compiledEval?.winningPolicy,
+                        latestPolicyState.voiceIdentity,
+                    ).enabled
+                }
             }
             val eval = compiledEval ?: return@launch
             if (eval.action != PolicyRoutingAction.SCREEN_WITH_AI) {
@@ -433,6 +501,25 @@ object AiCallSessionManager {
                     appendEntry(TranscriptSpeaker.SYSTEM, eval.reason)
                 }
                 return@launch
+            }
+
+            // Hard safety gate: NEVER auto-answer if ADB Call Bridge is OFF or broken!
+            if (!bridgeReadyPre) {
+                scope.launch { runCatching { PhonexaAdbBridgeManager.refreshStatus(appCtx) } }
+                appendEntry(TranscriptSpeaker.SYSTEM, "Auto-answer skipped: Call Bridge is OFF — ringing normally.")
+                _state.update { it.copy(autoAnswerSecondsRemaining = null, isShizukuReady = false) }
+                return@launch
+            }
+            if (!onlineReady && !offlineAllowed) {
+                appendEntry(TranscriptSpeaker.SYSTEM, "Auto-answer skipped: Phone is offline and offline voice is disabled.")
+                return@launch
+            }
+
+            // Silence ringer immediately when AI will answer silently (belt-and-suspenders alongside CallScreeningService)
+            if (eval.silentSpeaker || appCtx.config.silentAiCallsByDefault) {
+                activeAutoAnswerSilentCallKey = callKey
+                RingtoneVolumeHelper.restoreVolume(appCtx)
+                silenceRingerSafe(appCtx)
             }
 
             val delaySec = eval.answerDelaySec.coerceIn(0, 25)
@@ -447,12 +534,24 @@ object AiCallSessionManager {
                 _state.update { it.copy(autoAnswerSecondsRemaining = sec) }
                 delay(1000L)
             }
-            val readyToPick = call.getStateCompat() == Call.STATE_RINGING &&
+            val bridgeStillReady = withContext(Dispatchers.IO) {
+                PhonexaAdbBridgeManager.isBridgeReadyFast(appCtx)
+            }
+            val readyToPick = bridgeStillReady &&
+                call.getStateCompat() == Call.STATE_RINGING &&
                 CallManager.getRingingCall() == call &&
                 !CallPolicyStore.state.value.globalAiPaused
             _state.update { it.copy(autoAnswerSecondsRemaining = null) }
-            if (!readyToPick) return@launch
+            if (!readyToPick) {
+                if (!bridgeStillReady) {
+                    appendEntry(TranscriptSpeaker.SYSTEM, "Auto-answer aborted: Call Bridge disconnected.")
+                }
+                return@launch
+            }
 
+            val useOffline = withContext(Dispatchers.IO) {
+                !(isNetworkOnline(appCtx) && settings.geminiApiKey.isNotBlank())
+            }
             activeCompiledPolicyEval = eval
             val rawNumber = runCatching { call.details?.handle?.schemeSpecificPart }.getOrNull()
             val cnapName = runCatching { call.details?.callerDisplayName?.trim() }.getOrNull()
@@ -468,6 +567,8 @@ object AiCallSessionManager {
                 callerName = finalCallerName,
                 callerNumber = rawNumber,
                 preset = _state.value.activePreset,
+                useOfflineVoicemail = useOffline,
+                compiledEval = eval,
             )
         }
     }
@@ -475,6 +576,7 @@ object AiCallSessionManager {
     fun cancelAutoAnswer() {
         autoAnswerJob?.cancel()
         autoAnswerJob = null
+        activeAutoAnswerSilentCallKey = null
         if (_state.value.autoAnswerSecondsRemaining != null) {
             _state.update { it.copy(autoAnswerSecondsRemaining = null) }
         }
@@ -503,12 +605,15 @@ object AiCallSessionManager {
         callerName: String?,
         callerNumber: String?,
         preset: AssistantMode? = null,
+        useOfflineVoicemail: Boolean = false,
+        compiledEval: PolicyEvaluationResult? = null,
     ) {
         val appCtx = context.applicationContext
         cancelAutoAnswer()
         initialize(appCtx)
         val settings = AiSettingsStore.ensureLoaded(appCtx)
-        if (settings.geminiApiKey.isBlank()) {
+        val effectiveOffline = useOfflineVoicemail || !isNetworkOnline(appCtx) || settings.geminiApiKey.isBlank()
+        if (!effectiveOffline && settings.geminiApiKey.isBlank()) {
             _state.update { it.copy(errorBanner = "Gemini API key missing — add it in Settings → AI Engines.") }
             return
         }
@@ -517,14 +622,20 @@ object AiCallSessionManager {
         pendingOutbound = null
         activeScheduledCallId = null
         val effectivePreset = preset ?: _state.value.activePreset
-        pendingAcceptForAi = PendingAcceptConfig(callerName, callerNumber, effectivePreset)
+        pendingAcceptForAi = PendingAcceptConfig(
+            callerName = callerName,
+            callerNumber = callerNumber,
+            preset = effectivePreset,
+            useOfflineVoicemail = effectiveOffline,
+            compiledEval = compiledEval ?: activeCompiledPolicyEval,
+        )
         _state.update {
             it.copy(
                 mode = AiCallMode.AI_HANDLING,
                 isOutboundDialing = false,
                 pendingOutboundObjective = null,
                 isCallAudioMutedByUser = false,
-                statusText = "Answering call for AI...",
+                statusText = if (effectiveOffline) "Answering call (Offline Voice)..." else "Answering call for AI...",
                 activePreset = effectivePreset,
                 autoAnswerSecondsRemaining = null,
                 transcript = emptyList(),
@@ -607,13 +718,23 @@ object AiCallSessionManager {
             val acceptCfg = pendingAcceptForAi
             if (acceptCfg != null) {
                 pendingAcceptForAi = null
-                startFullAiCallInternal(
-                    context = appCtx,
-                    callerName = acceptCfg.callerName,
-                    callerNumber = acceptCfg.callerNumber,
-                    preset = acceptCfg.preset,
-                    outboundObjective = null,
-                )
+                if (acceptCfg.useOfflineVoicemail) {
+                    startOfflineVoicemailSession(
+                        context = appCtx,
+                        callerName = acceptCfg.callerName,
+                        callerNumber = acceptCfg.callerNumber,
+                        preset = acceptCfg.preset,
+                        compiledEval = acceptCfg.compiledEval,
+                    )
+                } else {
+                    startFullAiCallInternal(
+                        context = appCtx,
+                        callerName = acceptCfg.callerName,
+                        callerNumber = acceptCfg.callerNumber,
+                        preset = acceptCfg.preset,
+                        outboundObjective = null,
+                    )
+                }
                 return
             }
             val outCfg = pendingOutbound
@@ -711,6 +832,10 @@ object AiCallSessionManager {
         val appCtx = context.applicationContext
         AiHandoffAlertManager.stopAlert(appCtx)
         cancelAutoAnswer()
+        offlineVoicemailJob?.cancel()
+        offlineVoicemailJob = null
+        offlineRecordingActive = false
+        synchronized(offlineRecordLock) { offlineRecordStream = null }
         bridgeStartJob?.cancel()
         bridgeStartJob = null
         secondReviewJob?.cancel()
@@ -1795,8 +1920,28 @@ object AiCallSessionManager {
 
     fun stopCallSession(context: Context) {
         val appCtx = context.applicationContext
+        val capturedOfflinePcm = finalizeOfflineRecordingBufferIfAny()
+        val offlineCallerSnapshot = activeCallCallerLabel
+        val offlineNumberSnapshot = activeCallNumber
+        val offlineModeSnapshot = offlineActivePolicyName
+        val offlineStartedSnapshot = activeCallStartedAtMs
+        val offlineTranscriptSnapshot = _state.value.transcript
+        offlineVoicemailJob?.cancel()
+        offlineVoicemailJob = null
+        offlineActivePolicyName = ""
         val curMode = _state.value.mode
-        if (curMode == AiCallMode.AI_HANDLING || curMode == AiCallMode.HANDED_BACK) {
+        if (capturedOfflinePcm != null) {
+            // Caller hung up while leaving an offline voicemail — transcribe with Hindi+English IndicConformer & persist!
+            transcribeAndPersistOfflineVoicemailAsync(
+                appCtx = appCtx,
+                pcm16k = capturedOfflinePcm,
+                callerLabel = offlineCallerSnapshot,
+                phoneNumber = offlineNumberSnapshot,
+                modeName = offlineModeSnapshot,
+                startedMs = offlineStartedSnapshot,
+                priorTranscript = offlineTranscriptSnapshot,
+            )
+        } else if (curMode == AiCallMode.AI_HANDLING || curMode == AiCallMode.HANDED_BACK) {
             persistCompletedCallRecordIfNeeded(appCtx, isSelfCallRecord = false)
         }
         val finishedScheduledId = activeScheduledCallId
@@ -1905,13 +2050,24 @@ object AiCallSessionManager {
         val appCtx = context.applicationContext
         stopSelfCall(appCtx)
         val settings = AiSettingsStore.ensureLoaded(appCtx)
+        val isTwoWay = targetMode == AiCallMode.AI_HANDLING
+        if (isTwoWay && outboundObjective.isNullOrBlank() && (!isNetworkOnline(appCtx) || settings.geminiApiKey.isBlank())) {
+            startOfflineVoicemailSession(
+                context = appCtx,
+                callerName = callerName,
+                callerNumber = callerNumber,
+                preset = preset,
+                compiledEval = activeCompiledPolicyEval,
+            )
+            return
+        }
         if (settings.geminiApiKey.isBlank()) {
             _state.update { it.copy(errorBanner = "Gemini API key missing — add it in Settings → AI Engines.") }
             return
         }
 
-        val isTwoWay = targetMode == AiCallMode.AI_HANDLING
         val startMutedOnPhone = isTwoWay && appCtx.config.silentAiCallsByDefault
+        val compiledEvalSnapshot = activeCompiledPolicyEval
         bridgeStartJob?.cancel()
         activeCallNumber = callerNumber.orEmpty()
         activeCallDirection = if (!outboundObjective.isNullOrBlank()) "outgoing" else "incoming"
@@ -2058,6 +2214,17 @@ object AiCallSessionManager {
                 }
                 val voiceOk = voiceReadyDeferred?.await() ?: false
                 if (!voiceOk || _state.value.mode != AiCallMode.AI_HANDLING) {
+                    if (!voiceOk && _state.value.mode == AiCallMode.AI_HANDLING && outboundObjective.isNullOrBlank()) {
+                        appendEntry(TranscriptSpeaker.SYSTEM, "Live AI unreachable — switching to offline bilingual voice.")
+                        startOfflineVoicemailSession(
+                            context = appCtx,
+                            callerName = resolvedCallerName ?: callerName,
+                            callerNumber = callerNumber,
+                            preset = preset,
+                            compiledEval = compiledEvalSnapshot,
+                            existingClient = client,
+                        )
+                    }
                     return@launch
                 }
                 if (!_state.value.isCallAudioActive) {
@@ -2089,6 +2256,366 @@ object AiCallSessionManager {
             } else {
                 appendEntry(TranscriptSpeaker.SYSTEM, "Live Captions listening (Phase 1 STT).")
             }
+        }
+    }
+
+    private fun finalizeOfflineRecordingBufferIfAny(): ByteArray? {
+        if (!offlineRecordingActive) return null
+        offlineRecordingActive = false
+        val raw = synchronized(offlineRecordLock) {
+            val bytes = offlineRecordStream?.toByteArray()
+            offlineRecordStream = null
+            bytes
+        }
+        return if (raw != null && raw.size >= 6_400 && offlineCallerSpoke) raw else null
+    }
+
+    private fun startOfflineVoicemailSession(
+        context: Context,
+        callerName: String?,
+        callerNumber: String?,
+        preset: AssistantMode,
+        compiledEval: PolicyEvaluationResult?,
+        existingClient: AiCallAudioClient? = null,
+    ) {
+        val appCtx = context.applicationContext
+        stopSelfCall(appCtx)
+        offlineVoicemailJob?.cancel()
+        offlineRecordingActive = false
+        offlineCallerSpoke = false
+        offlineLastSpeechElapsedMs = 0L
+        synchronized(offlineRecordLock) { offlineRecordStream = null }
+
+        val policyState = CallPolicyStore.ensureLoaded(appCtx)
+        val isSavedContact = !AiSettingsStore.isLikelyPhoneOrUnknown(callerName)
+        val eval = compiledEval ?: PolicyEvaluator.evaluate(
+            state = policyState,
+            callerNumber = callerNumber,
+            callerName = callerName,
+            isSavedContact = isSavedContact,
+            autoAnswerUnknownToggle = appCtx.config.jarvisAutoAnswerUnknownCalls,
+        )
+        val resolvedOffline = OfflineVoiceManager.resolveEffectiveConfig(
+            policy = eval.winningPolicy,
+            identity = policyState.voiceIdentity,
+        )
+        val startMutedOnPhone = appCtx.config.silentAiCallsByDefault || eval.silentSpeaker
+
+        activeCallNumber = callerNumber.orEmpty()
+        activeCallDirection = "incoming"
+        activeCallStartedAtMs = System.currentTimeMillis()
+        offlineActivePolicyName = resolvedOffline.policyName
+        synchronized(activeCallNotesSaved) { activeCallNotesSaved.clear() }
+        activeCallCallbackRequested = false
+        activeCallNeedsAttention = false
+
+        _state.update {
+            it.copy(
+                mode = AiCallMode.AI_HANDLING,
+                activePreset = preset,
+                isOutboundDialing = false,
+                isCallAudioMutedByUser = startMutedOnPhone,
+                statusText = "Offline voice · ${resolvedOffline.policyName}",
+                errorBanner = null,
+            )
+        }
+        AiCallForegroundService.startForCall(
+            appCtx,
+            "CallPilot Offline Voice (${resolvedOffline.policyName})",
+            callerName?.takeIf { !AiSettingsStore.isLikelyPhoneOrUnknown(it) } ?: callerNumber.orEmpty(),
+        )
+
+        offlineVoicemailJob = scope.launch {
+            val resolvedCallerName = resolveCallerNameFromContacts(appCtx, callerName, callerNumber)
+            activeCallCallerLabel = resolvedCallerName
+                ?: callerName?.takeIf { !AiSettingsStore.isLikelyPhoneOrUnknown(it) }
+                ?: callerNumber?.takeIf { it.isNotBlank() }
+                ?: "Caller"
+
+            val client = existingClient ?: audioClient ?: AiCallAudioClient(appCtx).also { audioClient = it }
+            val audioReadyLatch = CompletableDeferred<Boolean>().also { callAudioReadyDeferred = it }
+            if (_state.value.isCallAudioActive) {
+                audioReadyLatch.complete(true)
+            }
+
+            val bridgeOk = if (existingClient != null && _state.value.isBridgeConnected) {
+                true
+            } else {
+                client.start(
+                    onRxPcm = { pcm16k ->
+                        reportLivePcmLevel(pcm16k)
+                        handleOfflineVoicemailRxPcm(pcm16k)
+                    },
+                    onCallAudioActive = { active ->
+                        if (active) {
+                            audioReadyLatch.complete(true)
+                            callAudioReadyDeferred?.complete(true)
+                        }
+                        _state.update { it.copy(isCallAudioActive = active) }
+                        if (active && _state.value.mode == AiCallMode.AI_HANDLING) {
+                            client.setPhysicalMicMuted(true)
+                            _state.update { it.copy(isMicMutedByAi = true) }
+                            if (_state.value.isCallAudioMutedByUser) {
+                                client.setCallAudioMuted(true)
+                            }
+                        }
+                    },
+                    onError = { msg -> _state.update { it.copy(errorBanner = msg) } },
+                )
+            }
+
+            _state.update { it.copy(isBridgeConnected = bridgeOk, isShizukuReady = bridgeOk) }
+            if (!bridgeOk || _state.value.mode != AiCallMode.AI_HANDLING) {
+                stopCallSession(appCtx)
+                return@launch
+            }
+
+            if (!_state.value.isCallAudioActive) {
+                _state.update { it.copy(statusText = "Waiting for call audio uplink...") }
+                withTimeoutOrNull(4_500L) { audioReadyLatch.await() }
+                if (_state.value.mode != AiCallMode.AI_HANDLING) return@launch
+            }
+            delay(200L)
+            if (_state.value.mode != AiCallMode.AI_HANDLING) return@launch
+            client.setPhysicalMicMuted(true)
+            if (_state.value.isCallAudioMutedByUser) {
+                client.setCallAudioMuted(true)
+            }
+
+            // Phase 1: Play natural bilingual Hindi + English caller-tune announcement + voicemail beep
+            _state.update {
+                it.copy(
+                    isMicMutedByAi = true,
+                    statusText = "Playing offline greeting (Hindi & English)...",
+                )
+            }
+            val greeting = OfflineVoiceManager.loadOrSynthesizeGreetingPcm24k(
+                context = appCtx,
+                policy = eval.winningPolicy,
+                identity = policyState.voiceIdentity,
+            )
+            appendEntry(TranscriptSpeaker.SYSTEM, "Offline Voice (${greeting.sourceLabel})")
+            val displayText = greeting.resolved.transcriptDisplayText()
+            if (displayText.isNotBlank()) {
+                appendEntry(TranscriptSpeaker.AI, displayText, routeBadge = "Offline HI+EN")
+            }
+
+            val playedOk = streamPcm24kPaced(client, greeting.pcm24k)
+            if (!playedOk || _state.value.mode != AiCallMode.AI_HANDLING) return@launch
+
+            // Phase 2: Record caller's offline message & transcribe with Hindi + English IndicConformer
+            if (greeting.resolved.recordCallerMessage) {
+                val maxSec = greeting.resolved.maxMessageSec.coerceIn(10, 90)
+                offlineRecordMaxBytes = maxSec * 32_000
+                offlineCallerSpoke = false
+                offlineLastSpeechElapsedMs = 0L
+                synchronized(offlineRecordLock) {
+                    offlineRecordStream = ByteArrayOutputStream(minOf(offlineRecordMaxBytes, 256 * 1024))
+                }
+                offlineRecordingActive = true
+                _state.update { it.copy(statusText = "Recording caller's offline message...") }
+
+                val recordStartMs = System.nanoTime() / 1_000_000L
+                val maxDurationMs = maxSec * 1_000L
+                while (_state.value.mode == AiCallMode.AI_HANDLING && offlineRecordingActive) {
+                    delay(200L)
+                    val nowMs = System.nanoTime() / 1_000_000L
+                    val elapsed = nowMs - recordStartMs
+                    val bytesLen = synchronized(offlineRecordLock) { offlineRecordStream?.size() ?: 0 }
+                    if (elapsed >= maxDurationMs || bytesLen >= offlineRecordMaxBytes) break
+                    if (!offlineCallerSpoke && elapsed >= 8_500L) break
+                    if (offlineCallerSpoke && offlineLastSpeechElapsedMs > 0L && (nowMs - offlineLastSpeechElapsedMs) >= 3_500L) {
+                        break
+                    }
+                }
+
+                val captured = finalizeOfflineRecordingBufferIfAny()
+                if (_state.value.mode != AiCallMode.AI_HANDLING) return@launch
+
+                if (captured != null) {
+                    _state.update { it.copy(statusText = "Transcribing offline message (HI + EN)...") }
+                    val sttRes = withContext(Dispatchers.IO) {
+                        IndicConformerManager.transcribeBilingualOffline(appCtx, captured)
+                    }
+                    recordOfflineVoicemailTranscript(appCtx, sttRes, captured.size)
+                    // Phase 3: Play brief bilingual thank-you closing before hangup
+                    val closingPcm = OfflineVoiceManager.loadOrSynthesizeClosingPcm24k(appCtx, greeting.resolved.voiceName)
+                    if (_state.value.mode == AiCallMode.AI_HANDLING && closingPcm.isNotEmpty()) {
+                        _state.update { it.copy(statusText = "Saving message & ending call...") }
+                        streamPcm24kPaced(client, closingPcm)
+                    }
+                } else {
+                    appendEntry(TranscriptSpeaker.SYSTEM, "No voice message left after the beep.")
+                }
+            }
+
+            if (_state.value.mode == AiCallMode.AI_HANDLING) {
+                delay(350L)
+                CallManager.endPrimaryCall()
+                stopCallSession(appCtx)
+            }
+        }
+    }
+
+    private fun handleOfflineVoicemailRxPcm(pcm16k: ByteArray) {
+        if (!offlineRecordingActive || pcm16k.isEmpty()) return
+        val level = CallAudioLevelMonitor.computeNormalizedPcm16Rms(pcm16k)
+        if (level >= 0.08f) {
+            offlineCallerSpoke = true
+            offlineLastSpeechElapsedMs = System.nanoTime() / 1_000_000L
+            if (!_state.value.isCallerSpeaking) {
+                _state.update { it.copy(isCallerSpeaking = true) }
+            }
+        } else if (_state.value.isCallerSpeaking &&
+            offlineLastSpeechElapsedMs > 0L &&
+            (System.nanoTime() / 1_000_000L - offlineLastSpeechElapsedMs) > 700L
+        ) {
+            _state.update { it.copy(isCallerSpeaking = false) }
+        }
+        synchronized(offlineRecordLock) {
+            val stream = offlineRecordStream ?: return
+            if (stream.size() < offlineRecordMaxBytes) {
+                val allowed = minOf(pcm16k.size, offlineRecordMaxBytes - stream.size())
+                if (allowed > 0) stream.write(pcm16k, 0, allowed)
+            }
+        }
+    }
+
+    private suspend fun streamPcm24kPaced(
+        client: AiCallAudioClient,
+        pcm24k: ByteArray,
+    ): Boolean {
+        if (pcm24k.isEmpty()) return true
+        val chunkBytes = 1920 // 40 ms @ 24 kHz mono PCM-16
+        var offset = 0
+        val startNs = System.nanoTime()
+        var frameIdx = 0L
+        while (offset < pcm24k.size && _state.value.mode == AiCallMode.AI_HANDLING) {
+            val len = minOf(chunkBytes, pcm24k.size - offset)
+            val alignedLen = len and 1.inv()
+            if (alignedLen > 0) {
+                client.sendTxPcm(pcm24k.copyOfRange(offset, offset + alignedLen))
+            }
+            offset += len
+            frameIdx++
+            val targetNs = startNs + frameIdx * 40_000_000L
+            val sleepMs = (targetNs - System.nanoTime()) / 1_000_000L
+            if (sleepMs > 0L) delay(sleepMs)
+        }
+        if (_state.value.mode == AiCallMode.AI_HANDLING) {
+            delay(280L)
+            return true
+        }
+        return false
+    }
+
+    private fun recordOfflineVoicemailTranscript(
+        appCtx: Context,
+        sttRes: com.callpilot.phone.ai.stt.BilingualOfflineTranscript,
+        capturedBytes: Int,
+    ) {
+        val durSec = (capturedBytes / 32_000.0).coerceAtLeast(0.5)
+        if (sttRes.text.isNotBlank()) {
+            appendEntry(
+                speaker = TranscriptSpeaker.CALLER,
+                text = sttRes.text,
+                routeBadge = sttRes.routeLabel,
+                latencyMs = sttRes.totalMs,
+            )
+            val saved = AiSettingsStore.addNote(
+                appCtx,
+                kind = "message",
+                title = activeCallCallerLabel,
+                detail = sttRes.text,
+                urgency = "normal",
+                callbackRequested = true,
+                callerNumber = activeCallNumber,
+            )
+            synchronized(activeCallNotesSaved) {
+                activeCallNotesSaved.add("${saved.title}: ${saved.detail}")
+            }
+            activeCallNeedsAttention = true
+            activeCallCallbackRequested = true
+        } else {
+            val hint = if (IndicConformerManager.isAnyInstalled(appCtx)) {
+                "Caller left a ${"%.1f".format(durSec)}s offline voice clip (speech too faint to transcribe)."
+            } else {
+                "Caller left a ${"%.1f".format(durSec)}s offline voice clip. Download Hindi + English Offline STT in CallPilot to transcribe offline."
+            }
+            appendEntry(TranscriptSpeaker.SYSTEM, hint)
+            AiSettingsStore.addNote(
+                appCtx,
+                kind = "message",
+                title = activeCallCallerLabel,
+                detail = hint,
+                urgency = "normal",
+                callbackRequested = true,
+                callerNumber = activeCallNumber,
+            )
+            synchronized(activeCallNotesSaved) {
+                activeCallNotesSaved.add("$activeCallCallerLabel: $hint")
+            }
+            activeCallNeedsAttention = true
+            activeCallCallbackRequested = true
+        }
+    }
+
+    private fun transcribeAndPersistOfflineVoicemailAsync(
+        appCtx: Context,
+        pcm16k: ByteArray,
+        callerLabel: String,
+        phoneNumber: String,
+        modeName: String,
+        startedMs: Long,
+        priorTranscript: List<AiTranscriptEntry>,
+    ) {
+        scope.launch(Dispatchers.IO) {
+            val sttRes = IndicConformerManager.transcribeBilingualOffline(appCtx, pcm16k)
+            val durSec = (pcm16k.size / 32_000.0).coerceAtLeast(0.5)
+            val messageText = sttRes.text.ifBlank {
+                if (IndicConformerManager.isAnyInstalled(appCtx)) {
+                    "Caller left a ${"%.1f".format(durSec)}s offline voice clip."
+                } else {
+                    "Caller left a ${"%.1f".format(durSec)}s offline voice clip (download Hindi + English Offline STT to transcribe)."
+                }
+            }
+            val finalTranscript = priorTranscript + AiTranscriptEntry(
+                id = nextEntryId++,
+                speaker = if (sttRes.text.isNotBlank()) TranscriptSpeaker.CALLER else TranscriptSpeaker.SYSTEM,
+                text = messageText,
+                routeBadge = if (sttRes.text.isNotBlank()) sttRes.routeLabel else null,
+                latencyMs = sttRes.totalMs.takeIf { it > 0L },
+            )
+            AiSettingsStore.addNote(
+                appCtx,
+                kind = "message",
+                title = callerLabel.ifBlank { phoneNumber.ifBlank { "Caller" } },
+                detail = messageText,
+                urgency = "normal",
+                callbackRequested = true,
+                callerNumber = phoneNumber,
+            )
+            val totalDurationSec = maxOf(1, ((System.currentTimeMillis() - startedMs) / 1000L).toInt())
+            AiVaultStore.addCallRecord(
+                appCtx,
+                AiCallRecord(
+                    id = 0L,
+                    callerName = callerLabel.ifBlank { phoneNumber.ifBlank { "Caller" } },
+                    phoneNumber = phoneNumber,
+                    direction = "incoming",
+                    startedAtMs = startedMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    durationSec = totalDurationSec,
+                    modeLabel = "${modeName.ifBlank { "Busy" }} (Offline)",
+                    shortSummary = messageText.take(180),
+                    needsAttention = true,
+                    callbackRequested = true,
+                    attentionReason = "Offline voicemail message",
+                    attentionDismissed = false,
+                    transcript = finalTranscript,
+                    savedNotesSummary = listOf("${callerLabel.ifBlank { "Caller" }}: $messageText"),
+                ),
+            )
+            runCatching { com.callpilot.phone.widgets.CallPilotWidgetUpdater.refreshAll(appCtx) }
         }
     }
 
@@ -2835,6 +3362,10 @@ object AiCallSessionManager {
         feedVoiceClient: Boolean,
     ) {
         reportLivePcmLevel(pcm16k)
+        if (offlineRecordingActive) {
+            handleOfflineVoicemailRxPcm(pcm16k)
+            return
+        }
         if (outboundWaitingForAnswer) return
         if (!feedVoiceClient) {
             vad.feedPcm(pcm16k)

@@ -111,6 +111,32 @@ object CallPolicyStore {
         return save(context, current.copy(voiceIdentity = identity))
     }
 
+    fun updateOfflineVoice(
+        context: Context,
+        policyId: String?,
+        offlineVoice: OfflineVoiceConfig,
+    ): CompiledPolicyState {
+        val current = ensureLoaded(context)
+        return if (policyId.isNullOrBlank()) {
+            save(
+                context,
+                current.copy(
+                    voiceIdentity = current.voiceIdentity.copy(defaultOfflineVoice = offlineVoice),
+                ),
+            )
+        } else {
+            val now = System.currentTimeMillis()
+            val nextPolicies = current.policies.map { p ->
+                if (p.id == policyId) {
+                    p.copy(offlineVoice = offlineVoice, updatedAtMs = now)
+                } else {
+                    p
+                }
+            }
+            save(context, current.copy(policies = nextPolicies))
+        }
+    }
+
     fun upsertGroup(context: Context, group: PolicyContactGroup): CompiledPolicyState {
         val current = ensureLoaded(context)
         val next = current.groups.filterNot { it.id == group.id } + group
