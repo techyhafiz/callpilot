@@ -322,7 +322,7 @@ dependencies {
     implementation(libs.indicator.fast.scroll)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.eventbus)
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.6.0")
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(platform(libs.firebase.bom))
